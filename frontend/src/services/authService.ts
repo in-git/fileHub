@@ -1,0 +1,140 @@
+import smCrypto from 'sm-crypto';
+import { serviceRegistry } from '@/src/services/serviceRegistry';
+
+export interface AuthUser {
+  id: string;
+  username: string;
+  displayName: string;
+  createdAt: string;
+}
+
+export interface AuthSession {
+  token: string;
+  user: AuthUser;
+}
+
+interface Handshake {
+  publicKey: string;
+  nonce: string;
+  keyId: string;
+  expiresIn: number;
+}
+
+const SESSION_KEY = 'finder_auth_session_v1';
+
+function loadSession(): AuthSession | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AuthSession;
+    return parsed?.token && parsed?.user ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+class AuthService {
+  private session: AuthSession | null = loadSession();
+  private listeners = new Set<() => void>();
+
+  getSession(): AuthSession | null {
+    return this.session;
+  }
+
+  getBaseUrl(): string {
+    const configured = serviceRegistry.getConfig().baseUrl || 'http://localhost:8080';
+    return (import.meta.env.VITE_API_BASE_URL || configured).replace(/\/+$/, '');
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private notify() {
+    this.listeners.forEach((fn) => fn());
+  }
+
+  private async request<T>(path: string, init?: RequestInit): Promise<T> {
+    let response: Response;
+    try {
+      response = await fetch(`${this.getBaseUrl()}${path}`, init);
+    } catch {
+      throw new Error('无法连接后端服务，请确认 npm run dev 已启动');
+    }
+    if (!response.ok) {
+      const message = await response.text().catch(() => '');
+      throw new Error(message || `请求失败 (HTTP ${response.status})`);
+    }
+    const json = await response.json();
+    return (json && typeof json === 'object' && 'data' in json ? json.data : json) as T;
+  }
+
+  private async encryptCredentials(username: string, password: string): Promise<string> {
+    const handshake = await this.request<Handshake>('/api/v1/auth/handshake');
+    const plain = JSON.stringify({ username, password, nonce: handshake.nonce });
+    return smCrypto.sm2.doEncrypt(plain, handshake.publicKey, 1);
+  }
+
+  private postAuth(path: string, payload: string): Promise<AuthSession> {
+    return this.request<AuthSession>(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ payload }),
+    });
+  }
+
+  async login(username: string, password: string): Promise<AuthSession> {
+    const payload = await this.encryptCredentials(username.trim(), password);
+    const session = await this.postAuth('/api/v1/auth/login', payload);
+    this.apply(session);
+    return session;
+  }
+
+  async register(username: string, password: string): Promise<AuthSession> {
+    const payload = await this.encryptCredentials(username.trim(), password);
+    const session = await this.postAuth('/api/v1/auth/register', payload);
+    this.apply(session);
+    return session;
+  }
+
+  async verify(): Promise<void> {
+    if (!this.session) return;
+    await this.request('/api/v1/auth/me', {
+      headers: { Authorization: `Bearer ${this.session.token}` },
+    });
+  }
+
+  syncRegistry() {
+    if (!this.session) return;
+    serviceRegistry.updateConfig({
+      adapterMode: 'rest',
+      baseUrl: this.getBaseUrl(),
+      authToken: this.session.token,
+    });
+  }
+
+  logout() {
+    this.session = null;
+    try {
+      localStorage.removeItem(SESSION_KEY);
+    } catch {
+      // ignore
+    }
+    serviceRegistry.updateConfig({ adapterMode: 'local', authToken: '' });
+    this.notify();
+  }
+
+  private apply(session: AuthSession) {
+    this.session = session;
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    } catch {
+      // ignore
+    }
+    this.syncRegistry();
+    this.notify();
+  }
+}
+
+export const authService = new AuthService();

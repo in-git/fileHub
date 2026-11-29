@@ -1,0 +1,149 @@
+import * as React from 'react';
+import { Star } from 'lucide-react';
+import { cn } from 'cn';
+import { FileGlyph } from '@/components/common/FileGlyph';
+import { NodeContextMenu } from '@/src/features/finder/FinderContextMenus';
+import type { FileManagerController } from '@/src/hooks/useFileManager';
+import type { FileNode } from '@/src/types/fileSystem';
+import { formatBytes } from '@/src/utils/formatters';
+
+interface FinderGridViewProps {
+  fm: FileManagerController;
+}
+
+export const FinderGridView: React.FC<FinderGridViewProps> = ({ fm }) => {
+  const [dragOverFolderId, setDragOverFolderId] = React.useState<string | null>(null);
+
+  const handleDragStart = (e: React.DragEvent, node: FileNode) => {
+    const ids = fm.selectedIds.includes(node.id) ? fm.selectedIds : [node.id];
+    e.dataTransfer.setData('application/x-finder-nodes', JSON.stringify(ids));
+    e.dataTransfer.effectAllowed = 'move';
+  };
+
+  const handleFolderDrop = async (e: React.DragEvent, folder: FileNode) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverFolderId(null);
+
+    const raw = e.dataTransfer.getData('application/x-finder-nodes');
+    if (raw) {
+      try {
+        const ids = JSON.parse(raw) as string[];
+        if (!ids.includes(folder.id)) {
+          await fm.moveNodesTo(ids, folder.id);
+        }
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    if (e.dataTransfer.files?.length) {
+      await fm.uploadLocalFiles(e.dataTransfer.files, folder.id);
+    }
+  };
+
+  const colWidth = Math.max(104, fm.iconScale + 34);
+  const glyphSize = fm.iconScale >= 104 ? 'xl' : 'lg';
+
+  return (
+    <div
+      className="p-5 grid gap-3 content-start"
+      style={{
+        gridTemplateColumns: `repeat(auto-fill, minmax(${colWidth}px, 1fr))`,
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) fm.clearSelection();
+      }}
+    >
+      {fm.items.map((node) => {
+        const selected = fm.selectedIds.includes(node.id);
+        const isCut =
+          fm.clipboard?.mode === 'cut' && fm.clipboard.nodeIds.includes(node.id);
+        const isDropTarget = dragOverFolderId === node.id;
+
+        return (
+          <NodeContextMenu key={node.id} node={node} fm={fm}>
+            <div
+              role="button"
+              tabIndex={0}
+              draggable={!node.isTrashed}
+              onDragStart={(e) => handleDragStart(e, node)}
+              onDragOver={(e) => {
+                if (node.kind === 'folder' && !node.isTrashed) {
+                  e.preventDefault();
+                  setDragOverFolderId(node.id);
+                }
+              }}
+              onDragLeave={() => {
+                if (dragOverFolderId === node.id) setDragOverFolderId(null);
+              }}
+              onDrop={(e) => {
+                if (node.kind === 'folder' && !node.isTrashed) {
+                  handleFolderDrop(e, node);
+                }
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                fm.selectItem(node.id, {
+                  multi: e.metaKey || e.ctrlKey,
+                  range: e.shiftKey,
+                });
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                fm.openNode(node);
+              }}
+              className={cn(
+                'group relative flex flex-col items-center p-2.5 rounded-xl transition-all duration-150 select-none cursor-default outline-none focus-visible:ring-2 focus-visible:ring-[#007AFF]',
+                selected
+                  ? 'bg-[#007AFF]/12 dark:bg-[#0A84FF]/22 ring-1 ring-[#007AFF]/40'
+                  : 'hover:bg-muted/70',
+                isDropTarget && 'ring-2 ring-[#007AFF] bg-[#007AFF]/15 scale-[1.02]',
+                isCut && 'opacity-50'
+              )}
+            >
+              {node.isStarred && (
+                <Star className="absolute top-2 right-2 size-3.5 fill-[#FFCC00] text-[#FFCC00]" />
+              )}
+
+              <div
+                className="flex items-center justify-center mb-2 transition-transform duration-150 group-hover:scale-[1.03]"
+                style={{
+                  width: `${fm.iconScale}px`,
+                  height: `${Math.round(fm.iconScale * 0.88)}px`,
+                }}
+              >
+                <FileGlyph
+                  kind={node.kind}
+                  name={node.name}
+                  extension={node.extension}
+                  thumbnailUrl={node.thumbnailUrl}
+                  size={glyphSize}
+                  className={glyphSize === 'xl' ? 'size-20' : 'size-14'}
+                />
+              </div>
+
+              <div className="w-full text-center px-1">
+                <div
+                  className={cn(
+                    'text-[12.5px] leading-snug font-medium line-clamp-2 break-all rounded px-1 py-0.5',
+                    selected
+                      ? 'bg-[#007AFF] text-white'
+                      : 'text-foreground'
+                  )}
+                >
+                  {node.name}
+                </div>
+
+                <div className="mt-1 flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground font-mono tabular-nums">
+                  <span>{node.kind === 'folder' ? '文件夹' : formatBytes(node.size)}</span>
+                </div>
+              </div>
+            </div>
+          </NodeContextMenu>
+        );
+      })}
+    </div>
+  );
+};

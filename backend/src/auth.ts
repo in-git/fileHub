@@ -1,0 +1,232 @@
+import { Router, type NextFunction, type Request, type Response } from 'express';
+import crypto from 'node:crypto';
+import jwt from 'jsonwebtoken';
+import { sm2, sm3 } from 'sm-crypto';
+import {
+  db,
+  ensureUserStorage,
+  getSetting,
+  setSetting,
+  type UserRow,
+} from './db';
+
+const NONCE_TTL_MS = 5 * 60 * 1000;
+const nonces = new Map<string, number>();
+
+interface Sm2Keys {
+  publicKey: string;
+  privateKey: string;
+}
+
+export function getSm2Keys(): Sm2Keys {
+  let raw = getSetting('sm2_keys');
+  if (!raw) {
+    raw = JSON.stringify(sm2.generateKeyPairHex());
+    setSetting('sm2_keys', raw);
+  }
+  return JSON.parse(raw) as Sm2Keys;
+}
+
+function getJwtSecret(): string {
+  let secret = getSetting('jwt_secret');
+  if (!secret) {
+    secret = crypto.randomBytes(32).toString('hex');
+    setSetting('jwt_secret', secret);
+  }
+  return secret;
+}
+
+export function hashPassword(password: string, salt: string): string {
+  return sm3(`${salt}:${password}`);
+}
+
+function verifyPassword(password: string, user: UserRow): boolean {
+  const expected = Buffer.from(user.password_hash, 'hex');
+  const actual = Buffer.from(hashPassword(password, user.password_salt), 'hex');
+  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+}
+
+function publicUser(user: UserRow) {
+  return {
+    id: user.id,
+    username: user.username,
+    displayName: user.display_name,
+    createdAt: user.created_at,
+  };
+}
+
+function signToken(user: UserRow): string {
+  return jwt.sign({ sub: user.id, username: user.username }, getJwtSecret(), {
+    expiresIn: '7d',
+  });
+}
+
+function ok(res: Response, data: unknown, status = 200) {
+  res.status(status).json({ data });
+}
+
+function fail(res: Response, status: number, message: string) {
+  res.status(status).type('text/plain; charset=utf-8').send(message);
+}
+
+function issueNonce(): string {
+  const now = Date.now();
+  for (const [key, expiry] of nonces) {
+    if (expiry <= now) nonces.delete(key);
+  }
+  const nonce = crypto.randomBytes(16).toString('hex');
+  nonces.set(nonce, now + NONCE_TTL_MS);
+  return nonce;
+}
+
+interface Credentials {
+  username: string;
+  password: string;
+}
+
+function decryptCredentials(payload: unknown): Credentials {
+  if (typeof payload !== 'string' || !payload) {
+    throw new Error('缺少加密凭据');
+  }
+
+  let plain: string;
+  try {
+    plain = sm2.doDecrypt(payload, getSm2Keys().privateKey, 1);
+  } catch {
+    throw new Error('凭据解密失败，请刷新页面重试');
+  }
+
+  let parsed: { username?: string; password?: string; nonce?: string };
+  try {
+    parsed = JSON.parse(plain);
+  } catch {
+    throw new Error('凭据格式不正确');
+  }
+
+  const nonce = String(parsed.nonce || '');
+  const expiry = nonces.get(nonce);
+  if (!expiry || expiry <= Date.now()) {
+    throw new Error('请求已过期，请刷新页面重试');
+  }
+  nonces.delete(nonce);
+
+  const username = String(parsed.username || '').trim();
+  const password = String(parsed.password || '');
+  if (!/^[a-zA-Z0-9_.-]{3,24}$/.test(username)) {
+    throw new Error('用户名需为 3-24 位字母、数字、下划线或点');
+  }
+  if (password.length < 6 || password.length > 64) {
+    throw new Error('密码长度需为 6-64 位');
+  }
+  return { username, password };
+}
+
+function findUserByName(username: string): UserRow | undefined {
+  return db.prepare('SELECT * FROM users WHERE username = ?').get(username) as
+    | UserRow
+    | undefined;
+}
+
+const SEED_FOLDERS = ['桌面', '文稿', '图片资产'];
+
+function seedUserSpace(userId: string) {
+  ensureUserStorage(userId);
+  const now = new Date().toISOString();
+  const insert = db.prepare(
+    `INSERT INTO nodes (id, user_id, parent_id, name, kind, mime_type, size, created_at, updated_at)
+     VALUES (?, ?, NULL, ?, 'folder', 'inode/directory', 0, ?, ?)`
+  );
+  SEED_FOLDERS.forEach((name) => insert.run(crypto.randomUUID(), userId, name, now, now));
+}
+
+export const authRouter = Router();
+
+authRouter.get('/handshake', (_req, res) => {
+  const keys = getSm2Keys();
+  ok(res, {
+    publicKey: keys.publicKey,
+    nonce: issueNonce(),
+    keyId: sm3(keys.publicKey).slice(0, 16),
+    expiresIn: Math.floor(NONCE_TTL_MS / 1000),
+  });
+});
+
+authRouter.post('/register', (req, res) => {
+  let credentials: Credentials;
+  try {
+    credentials = decryptCredentials(req.body?.payload);
+  } catch (err) {
+    fail(res, 400, err instanceof Error ? err.message : '注册请求无效');
+    return;
+  }
+
+  const { username, password } = credentials;
+  if (findUserByName(username)) {
+    fail(res, 409, '该用户名已被注册');
+    return;
+  }
+
+  const salt = crypto.randomBytes(16).toString('hex');
+  const row: UserRow = {
+    id: crypto.randomUUID(),
+    username,
+    display_name: username,
+    password_hash: hashPassword(password, salt),
+    password_salt: salt,
+    created_at: new Date().toISOString(),
+  };
+
+  db.prepare(
+    `INSERT INTO users (id, username, display_name, password_hash, password_salt, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(row.id, row.username, row.display_name, row.password_hash, row.password_salt, row.created_at);
+
+  seedUserSpace(row.id);
+  ok(res, { token: signToken(row), user: publicUser(row) }, 201);
+});
+
+authRouter.post('/login', (req, res) => {
+  let credentials: Credentials;
+  try {
+    credentials = decryptCredentials(req.body?.payload);
+  } catch (err) {
+    fail(res, 400, err instanceof Error ? err.message : '登录请求无效');
+    return;
+  }
+
+  const user = findUserByName(credentials.username);
+  if (!user || !verifyPassword(credentials.password, user)) {
+    fail(res, 401, '用户名或密码错误');
+    return;
+  }
+
+  ok(res, { token: signToken(user), user: publicUser(user) });
+});
+
+export interface AuthedUser extends UserRow {}
+
+export function requireAuth(req: Request, res: Response, next: NextFunction) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!token) {
+    fail(res, 401, '未登录，请先完成登录');
+    return;
+  }
+
+  try {
+    const payload = jwt.verify(token, getJwtSecret()) as jwt.JwtPayload;
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(String(payload.sub)) as
+      | UserRow
+      | undefined;
+    if (!user) throw new Error('user not found');
+    res.locals.user = user;
+    next();
+  } catch {
+    fail(res, 401, '登录状态已失效，请重新登录');
+  }
+}
+
+authRouter.get('/me', requireAuth, (_req, res) => {
+  const user = res.locals.user as UserRow;
+  ok(res, { user: publicUser(user) });
+});

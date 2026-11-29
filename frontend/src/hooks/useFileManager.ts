@@ -1,0 +1,507 @@
+import * as React from 'react';
+import { toast } from 'sonner';
+import { serviceRegistry } from '@/src/services/serviceRegistry';
+import type {
+  ClipboardState,
+  FileNode,
+  SortField,
+  SortOrder,
+  SpecialFolderId,
+  StorageQuota,
+  ViewMode,
+} from '@/src/types/fileSystem';
+
+export interface LocationState {
+  parentId: string | null;
+  special?: SpecialFolderId;
+}
+
+export interface DialogState {
+  newFolderOpen: boolean;
+  newFolderParentId: string | null;
+  newFileOpen: boolean;
+  newFileParentId: string | null;
+  newFilePresetExt?: string;
+  renameNode: FileNode | null;
+  transferModal: { mode: 'move' | 'copy'; nodes: FileNode[] } | null;
+  infoNode: FileNode | null;
+  previewNode: FileNode | null;
+  previewInitialTab?: 'preview' | 'edit' | 'split';
+  backendSettingsOpen: boolean;
+  confirmEmptyTrash: boolean;
+  confirmPermanentDelete: FileNode[] | null;
+}
+
+export function useFileManager() {
+  const [history, setHistory] = React.useState<LocationState[]>([{ parentId: null }]);
+  const [historyIndex, setHistoryIndex] = React.useState(0);
+  const currentLocation = history[historyIndex];
+
+  const [items, setItems] = React.useState<FileNode[]>([]);
+  const [breadcrumbs, setBreadcrumbs] = React.useState<FileNode[]>([]);
+  const [folderTree, setFolderTree] = React.useState<FileNode[]>([]);
+  const [quota, setQuota] = React.useState<StorageQuota>({
+    usedBytes: 0,
+    totalBytes: 15 * 1024 * 1024 * 1024,
+    fileCount: 0,
+    folderCount: 0,
+    trashBytes: 0,
+  });
+
+  const [loading, setLoading] = React.useState(true);
+  const [viewMode, setViewMode] = React.useState<ViewMode>('grid');
+  const [iconScale, setIconScale] = React.useState<number>(88);
+  const [sortBy, setSortBy] = React.useState<SortField>('name');
+  const [sortOrder, setSortOrder] = React.useState<SortOrder>('asc');
+  const [searchQuery, setSearchQuery] = React.useState('');
+
+  const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
+  const [lastSelectedId, setLastSelectedId] = React.useState<string | null>(null);
+  const [clipboard, setClipboard] = React.useState<ClipboardState | null>(null);
+  const [uploadProgress, setUploadProgress] = React.useState<{
+    fileName: string;
+    percent: number;
+  } | null>(null);
+
+  const [dialogs, setDialogs] = React.useState<DialogState>({
+    newFolderOpen: false,
+    newFolderParentId: null,
+    newFileOpen: false,
+    newFileParentId: null,
+    renameNode: null,
+    transferModal: null,
+    infoNode: null,
+    previewNode: null,
+    backendSettingsOpen: false,
+    confirmEmptyTrash: false,
+    confirmPermanentDelete: null,
+  });
+
+  const [, forceAdapterTick] = React.useReducer((x) => x + 1, 0);
+  React.useEffect(() => {
+    return serviceRegistry.subscribe(() => forceAdapterTick());
+  }, []);
+
+  const service = serviceRegistry.getActiveService();
+
+  const refresh = React.useCallback(async () => {
+    setLoading(true);
+    try {
+      const [list, pathChain, tree, storageQuota] = await Promise.all([
+        service.listDirectory({
+          parentId: currentLocation.parentId,
+          special: currentLocation.special,
+          search: searchQuery,
+          sortBy,
+          sortOrder,
+        }),
+        currentLocation.special
+          ? Promise.resolve([])
+          : service.getNodePath(currentLocation.parentId),
+        service.getFolderTree(),
+        service.getStorageQuota(),
+      ]);
+      setItems(list);
+      setBreadcrumbs(pathChain);
+      setFolderTree(tree);
+      setQuota(storageQuota);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '加载目录失败');
+    } finally {
+      setLoading(false);
+    }
+  }, [service, currentLocation, searchQuery, sortBy, sortOrder]);
+
+  React.useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  const navigateTo = React.useCallback(
+    (next: LocationState) => {
+      setSelectedIds([]);
+      setLastSelectedId(null);
+      setSearchQuery('');
+      setHistory((prev) => {
+        const sliced = prev.slice(0, historyIndex + 1);
+        return [...sliced, next];
+      });
+      setHistoryIndex((idx) => idx + 1);
+    },
+    [historyIndex]
+  );
+
+  const canGoBack = historyIndex > 0;
+  const canGoForward = historyIndex < history.length - 1;
+
+  const goBack = React.useCallback(() => {
+    if (!canGoBack) return;
+    setSelectedIds([]);
+    setHistoryIndex((i) => i - 1);
+  }, [canGoBack]);
+
+  const goForward = React.useCallback(() => {
+    if (!canGoForward) return;
+    setSelectedIds([]);
+    setHistoryIndex((i) => i + 1);
+  }, [canGoForward]);
+
+  const selectItem = React.useCallback(
+    (nodeId: string, opts?: { multi?: boolean; range?: boolean }) => {
+      if (opts?.range && lastSelectedId) {
+        const start = items.findIndex((i) => i.id === lastSelectedId);
+        const end = items.findIndex((i) => i.id === nodeId);
+        if (start !== -1 && end !== -1) {
+          const [lo, hi] = start < end ? [start, end] : [end, start];
+          setSelectedIds(items.slice(lo, hi + 1).map((i) => i.id));
+          return;
+        }
+      }
+      if (opts?.multi) {
+        setSelectedIds((prev) =>
+          prev.includes(nodeId) ? prev.filter((id) => id !== nodeId) : [...prev, nodeId]
+        );
+        setLastSelectedId(nodeId);
+        return;
+      }
+      setSelectedIds([nodeId]);
+      setLastSelectedId(nodeId);
+    },
+    [items, lastSelectedId]
+  );
+
+  const ensureSelectedForContext = React.useCallback(
+    (nodeId: string): FileNode[] => {
+      if (selectedIds.includes(nodeId)) {
+        return items.filter((i) => selectedIds.includes(i.id));
+      }
+      setSelectedIds([nodeId]);
+      setLastSelectedId(nodeId);
+      const found = items.find((i) => i.id === nodeId);
+      return found ? [found] : [];
+    },
+    [items, selectedIds]
+  );
+
+  const selectAll = React.useCallback(() => {
+    setSelectedIds(items.map((i) => i.id));
+  }, [items]);
+
+  const clearSelection = React.useCallback(() => {
+    setSelectedIds([]);
+    setLastSelectedId(null);
+  }, []);
+
+  const openNode = React.useCallback(
+    (node: FileNode, initialTab: 'preview' | 'edit' | 'split' = 'preview') => {
+      if (node.isTrashed) {
+        toast.info('废纸篓中的项目需“放回原处”后才能打开编辑');
+        return;
+      }
+      if (node.kind === 'folder') {
+        navigateTo({ parentId: node.id });
+        return;
+      }
+      setDialogs((d) => ({
+        ...d,
+        previewNode: node,
+        previewInitialTab: initialTab,
+      }));
+    },
+    [navigateTo]
+  );
+
+  const openQuickLookSelected = React.useCallback(() => {
+    if (selectedIds.length === 0) return;
+    const target = items.find((i) => i.id === selectedIds[0]);
+    if (!target) return;
+    if (target.kind === 'folder') {
+      setDialogs((d) => ({ ...d, infoNode: target }));
+    } else {
+      setDialogs((d) => ({ ...d, previewNode: target, previewInitialTab: 'preview' }));
+    }
+  }, [items, selectedIds]);
+
+  const createFolder = React.useCallback(
+    async (name: string, parentId: string | null = currentLocation.parentId) => {
+      const created = await service.createFolder({ parentId, name });
+      toast.success(`已创建文件夹 “${created.name}”`);
+      await refresh();
+      setSelectedIds([created.id]);
+    },
+    [service, currentLocation.parentId, refresh]
+  );
+
+  const createFile = React.useCallback(
+    async (
+      name: string,
+      content: string,
+      parentId: string | null = currentLocation.parentId,
+      openAfterCreate = true
+    ) => {
+      const created = await service.createFile({ parentId, name, content });
+      toast.success(`已创建文件 “${created.name}”`);
+      await refresh();
+      setSelectedIds([created.id]);
+      if (openAfterCreate) {
+        setDialogs((d) => ({ ...d, previewNode: created, previewInitialTab: 'edit' }));
+      }
+    },
+    [service, currentLocation.parentId, refresh]
+  );
+
+  const renameNode = React.useCallback(
+    async (nodeId: string, newName: string) => {
+      const updated = await service.renameNode(nodeId, newName);
+      toast.success(`已重命名为 “${updated.name}”`);
+      await refresh();
+    },
+    [service, refresh]
+  );
+
+  const copyToClipboard = React.useCallback(
+    (nodes: FileNode[]) => {
+      if (nodes.length === 0) return;
+      setClipboard({
+        mode: 'copy',
+        nodeIds: nodes.map((n) => n.id),
+        sourceParentId: currentLocation.parentId,
+      });
+      toast.success(`已复制 ${nodes.length} 个项目`);
+    },
+    [currentLocation.parentId]
+  );
+
+  const cutToClipboard = React.useCallback(
+    (nodes: FileNode[]) => {
+      if (nodes.length === 0) return;
+      setClipboard({
+        mode: 'cut',
+        nodeIds: nodes.map((n) => n.id),
+        sourceParentId: currentLocation.parentId,
+      });
+      toast.info(`已剪切 ${nodes.length} 个项目，右键空白处或按 Cmd/Ctrl+V 粘贴`);
+    },
+    [currentLocation.parentId]
+  );
+
+  const pasteFromClipboard = React.useCallback(
+    async (targetParentId: string | null = currentLocation.parentId) => {
+      if (!clipboard || clipboard.nodeIds.length === 0) return;
+      if (currentLocation.special === 'trash') {
+        toast.error('不能粘贴到废纸篓');
+        return;
+      }
+      if (clipboard.mode === 'copy') {
+        await service.copyNodes(clipboard.nodeIds, targetParentId);
+        toast.success(`已粘贴 ${clipboard.nodeIds.length} 个项目`);
+      } else {
+        await service.moveNodes(clipboard.nodeIds, targetParentId);
+        setClipboard(null);
+        toast.success(`已移动 ${clipboard.nodeIds.length} 个项目`);
+      }
+      await refresh();
+    },
+    [clipboard, currentLocation.parentId, currentLocation.special, service, refresh]
+  );
+
+  const duplicateNodes = React.useCallback(
+    async (nodes: FileNode[]) => {
+      const created = await service.duplicateNodes(nodes.map((n) => n.id));
+      toast.success(`已创建 ${created.length} 个副本`);
+      await refresh();
+    },
+    [service, refresh]
+  );
+
+  const moveNodesTo = React.useCallback(
+    async (nodeIds: string[], targetParentId: string | null) => {
+      await service.moveNodes(nodeIds, targetParentId);
+      toast.success(`已移动 ${nodeIds.length} 个项目`);
+      await refresh();
+    },
+    [service, refresh]
+  );
+
+  const copyNodesTo = React.useCallback(
+    async (nodeIds: string[], targetParentId: string | null) => {
+      await service.copyNodes(nodeIds, targetParentId);
+      toast.success(`已复制 ${nodeIds.length} 个项目`);
+      await refresh();
+    },
+    [service, refresh]
+  );
+
+  const moveToTrash = React.useCallback(
+    async (nodes: FileNode[]) => {
+      if (nodes.length === 0) return;
+      await service.moveToTrash(nodes.map((n) => n.id));
+      setSelectedIds([]);
+      toast.success(`已将 ${nodes.length} 个项目移到废纸篓`);
+      await refresh();
+    },
+    [service, refresh]
+  );
+
+  const restoreFromTrash = React.useCallback(
+    async (nodes: FileNode[]) => {
+      await service.restoreFromTrash(nodes.map((n) => n.id));
+      setSelectedIds([]);
+      toast.success(`已放回原处 (${nodes.length} 项)`);
+      await refresh();
+    },
+    [service, refresh]
+  );
+
+  const permanentlyDelete = React.useCallback(
+    async (nodes: FileNode[]) => {
+      await service.permanentlyDelete(nodes.map((n) => n.id));
+      setSelectedIds([]);
+      toast.success(`已彻底删除 ${nodes.length} 个项目`);
+      await refresh();
+    },
+    [service, refresh]
+  );
+
+  const emptyTrash = React.useCallback(async () => {
+    await service.emptyTrash();
+    setSelectedIds([]);
+    toast.success('废纸篓已清空');
+    await refresh();
+  }, [service, refresh]);
+
+  const uploadLocalFiles = React.useCallback(
+    async (fileList: FileList | File[], targetParentId: string | null = currentLocation.parentId) => {
+      const arr = Array.from(fileList);
+      if (arr.length === 0) return;
+      try {
+        const created = await service.uploadFiles(targetParentId, arr, (fileName, percent) => {
+          setUploadProgress({ fileName, percent });
+        });
+        toast.success(`成功上传 ${created.length} 个文件`);
+        await refresh();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : '上传失败');
+      } finally {
+        window.setTimeout(() => setUploadProgress(null), 500);
+      }
+    },
+    [service, currentLocation.parentId, refresh]
+  );
+
+  const downloadNodes = React.useCallback(
+    async (nodes: FileNode[]) => {
+      for (const n of nodes) {
+        await service.downloadNode(n.id);
+      }
+      toast.success(`开始下载 ${nodes.length} 个项目`);
+    },
+    [service]
+  );
+
+  const compressNodes = React.useCallback(
+    async (nodes: FileNode[]) => {
+      const archive = await service.compressNodes(
+        nodes.map((n) => n.id),
+        currentLocation.parentId
+      );
+      toast.success(`已压缩生成 “${archive.name}”`);
+      await refresh();
+    },
+    [service, currentLocation.parentId, refresh]
+  );
+
+  const extractArchive = React.useCallback(
+    async (node: FileNode) => {
+      const folder = await service.extractArchive(node.id);
+      toast.success(`已解压至文件夹 “${folder.name}”`);
+      await refresh();
+    },
+    [service, refresh]
+  );
+
+  const toggleFavorite = React.useCallback(
+    async (nodes: FileNode[]) => {
+      const nextStarred = !nodes.every((n) => n.isStarred);
+      await service.toggleFavorite(
+        nodes.map((n) => n.id),
+        nextStarred
+      );
+      toast.success(nextStarred ? '已添加到星标收藏' : '已取消星标');
+      await refresh();
+    },
+    [service, refresh]
+  );
+
+  const copyPath = React.useCallback(
+    async (node: FileNode) => {
+      const pathChain = await service.getNodePath(node.id);
+      const pathText = '/' + pathChain.map((n) => n.name).join('/');
+      await navigator.clipboard?.writeText(pathText).catch(() => {});
+      toast.success(`已复制路径：${pathText}`);
+    },
+    [service]
+  );
+
+  const selectedNodes = React.useMemo(
+    () => items.filter((i) => selectedIds.includes(i.id)),
+    [items, selectedIds]
+  );
+
+  return {
+    currentLocation,
+    items,
+    breadcrumbs,
+    folderTree,
+    quota,
+    loading,
+    viewMode,
+    setViewMode,
+    iconScale,
+    setIconScale,
+    sortBy,
+    setSortBy,
+    sortOrder,
+    setSortOrder,
+    searchQuery,
+    setSearchQuery,
+    selectedIds,
+    selectedNodes,
+    clipboard,
+    uploadProgress,
+    dialogs,
+    setDialogs,
+    canGoBack,
+    canGoForward,
+    goBack,
+    goForward,
+    navigateTo,
+    refresh,
+    selectItem,
+    ensureSelectedForContext,
+    selectAll,
+    clearSelection,
+    openNode,
+    openQuickLookSelected,
+    createFolder,
+    createFile,
+    renameNode,
+    copyToClipboard,
+    cutToClipboard,
+    pasteFromClipboard,
+    duplicateNodes,
+    moveNodesTo,
+    copyNodesTo,
+    moveToTrash,
+    restoreFromTrash,
+    permanentlyDelete,
+    emptyTrash,
+    uploadLocalFiles,
+    downloadNodes,
+    compressNodes,
+    extractArchive,
+    toggleFavorite,
+    copyPath,
+  };
+}
+
+export type FileManagerController = ReturnType<typeof useFileManager>;

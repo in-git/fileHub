@@ -1,0 +1,6 @@
+{
+  "name": "Finder Workspace — Apple-Style File Management System",
+  "description": "A modular, macOS Finder-inspired file management system with multi-format file preview & editing, comprehensive right-click context menus, shadcn/ui components, and pre-wired backend integration interfaces.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
