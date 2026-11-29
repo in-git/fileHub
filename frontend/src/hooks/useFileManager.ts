@@ -32,21 +32,48 @@ export interface DialogState {
   confirmPermanentDelete: FileNode[] | null;
 }
 
+export type UploadTaskStatus = 'queued' | 'uploading' | 'done' | 'error';
+
+export interface UploadTask {
+  id: string;
+  name: string;
+  size: number;
+  progress: number;
+  status: UploadTaskStatus;
+  error?: string;
+}
+
 export function useFileManager() {
   const [history, setHistory] = React.useState<LocationState[]>([{ parentId: null }]);
   const [historyIndex, setHistoryIndex] = React.useState(0);
   const currentLocation = history[historyIndex];
 
   const [items, setItems] = React.useState<FileNode[]>([]);
-  const [breadcrumbs, setBreadcrumbs] = React.useState<FileNode[]>([]);
   const [folderTree, setFolderTree] = React.useState<FileNode[]>([]);
   const [quota, setQuota] = React.useState<StorageQuota>({
     usedBytes: 0,
-    totalBytes: 15 * 1024 * 1024 * 1024,
+    totalBytes: 0,
     fileCount: 0,
     folderCount: 0,
     trashBytes: 0,
   });
+
+  // 面包屑由已加载的目录树推导，避免每次切换目录都额外请求 /path
+  const breadcrumbs = React.useMemo(() => {
+    if (currentLocation.special || !currentLocation.parentId) return [] as FileNode[];
+    const byId = new Map(folderTree.map((folder) => [folder.id, folder]));
+    const chain: FileNode[] = [];
+    let cursor: string | null = currentLocation.parentId;
+    let guard = 0;
+    while (cursor && guard < 64) {
+      const node = byId.get(cursor);
+      if (!node) break;
+      chain.unshift(node);
+      cursor = node.parentId;
+      guard++;
+    }
+    return chain;
+  }, [currentLocation, folderTree]);
 
   const [loading, setLoading] = React.useState(true);
   const [viewMode, setViewMode] = React.useState<ViewMode>('grid');
@@ -58,10 +85,7 @@ export function useFileManager() {
   const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
   const [lastSelectedId, setLastSelectedId] = React.useState<string | null>(null);
   const [clipboard, setClipboard] = React.useState<ClipboardState | null>(null);
-  const [uploadProgress, setUploadProgress] = React.useState<{
-    fileName: string;
-    percent: number;
-  } | null>(null);
+  const [uploadTasks, setUploadTasks] = React.useState<UploadTask[]>([]);
 
   const [dialogs, setDialogs] = React.useState<DialogState>({
     newFolderOpen: false,
@@ -95,37 +119,58 @@ export function useFileManager() {
     return () => window.removeEventListener('focus', syncQuota);
   }, [service]);
 
+  const fetchList = React.useCallback(async () => {
+    const list = await service.listDirectory({
+      parentId: currentLocation.parentId,
+      special: currentLocation.special,
+      search: searchQuery,
+      sortBy,
+      sortOrder,
+    });
+    setItems(list);
+  }, [service, currentLocation, searchQuery, sortBy, sortOrder]);
+
+  const refreshAuxiliary = React.useCallback(async () => {
+    const [tree, storageQuota] = await Promise.all([
+      service.getFolderTree(),
+      service.getStorageQuota(),
+    ]);
+    setFolderTree(tree);
+    setQuota(storageQuota);
+  }, [service]);
+
+  // 切换目录时只加载列表与面包屑，目录树/配额仅在初始化与数据变更后刷新
+  React.useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    fetchList()
+      .catch((err) => {
+        if (!cancelled) {
+          toast.error(err instanceof Error ? err.message : '加载目录失败');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchList]);
+
+  React.useEffect(() => {
+    refreshAuxiliary().catch(() => {});
+  }, [refreshAuxiliary]);
+
   const refresh = React.useCallback(async () => {
     setLoading(true);
     try {
-      const [list, pathChain, tree, storageQuota] = await Promise.all([
-        service.listDirectory({
-          parentId: currentLocation.parentId,
-          special: currentLocation.special,
-          search: searchQuery,
-          sortBy,
-          sortOrder,
-        }),
-        currentLocation.special
-          ? Promise.resolve([])
-          : service.getNodePath(currentLocation.parentId),
-        service.getFolderTree(),
-        service.getStorageQuota(),
-      ]);
-      setItems(list);
-      setBreadcrumbs(pathChain);
-      setFolderTree(tree);
-      setQuota(storageQuota);
+      await Promise.all([fetchList(), refreshAuxiliary()]);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '加载目录失败');
     } finally {
       setLoading(false);
     }
-  }, [service, currentLocation, searchQuery, sortBy, sortOrder]);
-
-  React.useEffect(() => {
-    refresh();
-  }, [refresh]);
+  }, [fetchList, refreshAuxiliary]);
 
   const navigateTo = React.useCallback(
     (next: LocationState) => {
@@ -387,22 +432,70 @@ export function useFileManager() {
 
   const uploadLocalFiles = React.useCallback(
     async (fileList: FileList | File[], targetParentId: string | null = currentLocation.parentId) => {
-      const arr = Array.from(fileList);
-      if (arr.length === 0) return;
-      try {
-        const created = await service.uploadFiles(targetParentId, arr, (fileName, percent) => {
-          setUploadProgress({ fileName, percent });
-        });
-        toast.success(`成功上传 ${created.length} 个文件`);
-        await refresh();
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : '上传失败');
-      } finally {
-        window.setTimeout(() => setUploadProgress(null), 500);
+      const files = Array.from(fileList);
+      if (files.length === 0) return;
+
+      const entries = files.map((file) => ({
+        task: {
+          id: `upload-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          name: file.name,
+          size: file.size,
+          progress: 0,
+          status: 'queued' as UploadTaskStatus,
+        },
+        file,
+      }));
+
+      setUploadTasks((prev) => [...prev, ...entries.map((entry) => entry.task)]);
+
+      let failed = 0;
+      for (const entry of entries) {
+        const { task, file } = entry;
+        setUploadTasks((prev) =>
+          prev.map((item) => (item.id === task.id ? { ...item, status: 'uploading' } : item))
+        );
+        try {
+          await service.uploadFiles(targetParentId, [file], (_name, percent) => {
+            setUploadTasks((prev) =>
+              prev.map((item) => (item.id === task.id ? { ...item, progress: percent } : item))
+            );
+          });
+          setUploadTasks((prev) =>
+            prev.map((item) =>
+              item.id === task.id ? { ...item, status: 'done', progress: 100 } : item
+            )
+          );
+        } catch (err) {
+          failed += 1;
+          setUploadTasks((prev) =>
+            prev.map((item) =>
+              item.id === task.id
+                ? {
+                    ...item,
+                    status: 'error',
+                    error: err instanceof Error ? err.message : '上传失败',
+                  }
+                : item
+            )
+          );
+        }
+      }
+
+      await refresh();
+      if (failed > 0) {
+        toast.error(`${failed} 个文件上传失败`);
+      } else {
+        toast.success(`成功上传 ${files.length} 个文件`);
       }
     },
     [service, currentLocation.parentId, refresh]
   );
+
+  const clearFinishedUploads = React.useCallback(() => {
+    setUploadTasks((prev) =>
+      prev.filter((task) => task.status !== 'done' && task.status !== 'error')
+    );
+  }, []);
 
   const downloadNodes = React.useCallback(
     async (nodes: FileNode[]) => {
@@ -483,7 +576,8 @@ export function useFileManager() {
     selectedIds,
     selectedNodes,
     clipboard,
-    uploadProgress,
+    uploadTasks,
+    clearFinishedUploads,
     dialogs,
     setDialogs,
     canGoBack,

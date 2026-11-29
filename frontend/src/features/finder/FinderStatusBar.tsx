@@ -26,7 +26,7 @@ export const FinderStatusBar: React.FC<FinderStatusBarProps> = ({ fm }) => {
         <span>可用 {formatBytes(freeBytes)}</span>
       </div>
 
-      {fm.viewMode === 'grid' && (
+      {(fm.viewMode === 'grid' || fm.viewMode === 'media') && (
         <div className="flex items-center gap-2 w-32 shrink-0">
           <span className="text-[10px]">缩放</span>
           <Slider

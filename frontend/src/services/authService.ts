@@ -42,8 +42,13 @@ class AuthService {
   }
 
   getBaseUrl(): string {
-    const configured = serviceRegistry.getConfig().baseUrl || 'http://localhost:8080';
-    return (import.meta.env.VITE_API_BASE_URL || configured).replace(/\/+$/, '');
+    const configured = serviceRegistry.getConfig().baseUrl;
+    return (import.meta.env.VITE_API_BASE_URL || configured || '').replace(/\/+$/, '');
+  }
+
+  isConfigured(): boolean {
+    const config = serviceRegistry.getConfig();
+    return config.adapterMode === 'rest' && Boolean(this.getBaseUrl());
   }
 
   subscribe(listener: () => void): () => void {
@@ -55,16 +60,42 @@ class AuthService {
     this.listeners.forEach((fn) => fn());
   }
 
+  private buildUrl(path: string): string {
+    const base = this.getBaseUrl();
+    if (!base) return path;
+    const url = new URL(`${base}${path}`);
+    const sharecode = serviceRegistry.getConfig().sharecode.trim();
+    if (sharecode) {
+      url.searchParams.set('sharecode', sharecode);
+    }
+    return url.toString();
+  }
+
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
     let response: Response;
+    const headers = new Headers(init?.headers);
+    if (this.session?.token) {
+      // 部分网关会覆盖 Authorization，因此额外带上自定义头
+      headers.set('X-Auth-Token', this.session.token);
+    }
     try {
-      response = await fetch(`${this.getBaseUrl()}${path}`, init);
+      response = await fetch(this.buildUrl(path), { ...init, headers });
     } catch {
       throw new Error('无法连接后端服务，请确认 npm run dev 已启动');
     }
     if (!response.ok) {
       const message = await response.text().catch(() => '');
-      throw new Error(message || `请求失败 (HTTP ${response.status})`);
+      const isHtml = (response.headers.get('content-type') || '').includes('text/html');
+      if (isHtml) {
+        throw new Error(
+          `请求被网关拒绝 (HTTP ${response.status})，请检查后端地址与访问码 sharecode 是否正确`
+        );
+      }
+      const error = new Error(message || `请求失败 (HTTP ${response.status})`) as Error & {
+        status?: number;
+      };
+      error.status = response.status;
+      throw error;
     }
     const json = await response.json();
     return (json && typeof json === 'object' && 'data' in json ? json.data : json) as T;
@@ -136,11 +167,34 @@ class AuthService {
 
   syncRegistry() {
     if (!this.session) return;
+    const baseUrl = this.getBaseUrl();
+    if (!baseUrl) return;
     serviceRegistry.updateConfig({
       adapterMode: 'rest',
-      baseUrl: this.getBaseUrl(),
+      baseUrl,
       authToken: this.session.token,
     });
+  }
+
+  /** 应用来自插件同步的会话，不改动触发回写 */
+  applyExternalSession(session: AuthSession | null) {
+    if (JSON.stringify(this.session) === JSON.stringify(session)) return;
+    this.session = session;
+    try {
+      if (session) {
+        localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+      } else {
+        localStorage.removeItem(SESSION_KEY);
+      }
+    } catch {
+      // ignore
+    }
+    if (session) {
+      this.syncRegistry();
+    } else {
+      serviceRegistry.updateConfig({ authToken: '' });
+    }
+    this.notify();
   }
 
   logout() {
@@ -150,7 +204,7 @@ class AuthService {
     } catch {
       // ignore
     }
-    serviceRegistry.updateConfig({ adapterMode: 'local', authToken: '' });
+    serviceRegistry.updateConfig({ authToken: '' });
     this.notify();
   }
 

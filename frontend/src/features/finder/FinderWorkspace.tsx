@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { FolderOpen, Search, Star, Trash2, UploadCloud } from 'lucide-react';
+import { FolderOpen, Loader2, Search, Star, Trash2, UploadCloud } from 'lucide-react';
 import { EmptyState } from '@/components/common/EmptyState';
 import { useFileManager } from '@/src/hooks/useFileManager';
 import { useKeyboardShortcuts } from '@/src/hooks/useKeyboardShortcuts';
@@ -10,8 +10,9 @@ import { FinderStatusBar } from '@/src/features/finder/FinderStatusBar';
 import { CanvasContextMenu } from '@/src/features/finder/FinderContextMenus';
 import { FinderGridView } from '@/src/features/finder/FinderGridView';
 import { FinderListView } from '@/src/features/finder/FinderListView';
-import { FinderColumnView } from '@/src/features/finder/FinderColumnView';
+import { FinderMediaView } from '@/src/features/finder/FinderMediaView';
 import { FinderDialogs } from '@/src/features/finder/FinderDialogs';
+import { UploadQueueDock } from '@/src/features/finder/UploadQueueDock';
 import { QuickLookModal } from '@/src/features/preview/QuickLookModal';
 
 interface FinderWorkspaceProps {
@@ -44,7 +45,7 @@ export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
   const marqueeMovedRef = React.useRef(false);
 
   const handleCanvasMouseDown = (e: React.MouseEvent) => {
-    if (e.button !== 0 || fm.viewMode === 'column') return;
+    if (e.button !== 0) return;
     const target = e.target as HTMLElement;
     if (
       target.closest('[data-node-id]') ||
@@ -202,25 +203,6 @@ export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
           onTriggerUpload={triggerUpload}
         />
 
-        {fm.uploadProgress && (
-          <div className="px-4 py-1.5 border-b border-border bg-[#007AFF]/8 flex items-center justify-between gap-4 text-xs">
-            <span className="truncate text-foreground">
-              正在上传：{fm.uploadProgress.fileName}
-            </span>
-            <div className="flex items-center gap-2 shrink-0">
-              <div className="w-32 h-1.5 rounded-full bg-muted overflow-hidden">
-                <div
-                  className="h-full bg-[#007AFF] transition-all duration-150"
-                  style={{ width: `${fm.uploadProgress.percent}%` }}
-                />
-              </div>
-              <span className="font-mono tabular-nums text-muted-foreground w-9 text-right">
-                {fm.uploadProgress.percent}%
-              </span>
-            </div>
-          </div>
-        )}
-
         <main
           className="relative flex-1 min-h-0 overflow-hidden flex flex-col"
           onDragOver={handleCanvasDragOver}
@@ -240,13 +222,9 @@ export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
               className="flex-1 min-h-0 overflow-auto"
             >
               {fm.loading ? (
-                <div className="p-6 grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-4">
-                  {Array.from({ length: 8 }).map((_, idx) => (
-                    <div
-                      key={idx}
-                      className="h-28 rounded-xl bg-muted/60 animate-pulse border border-border/50"
-                    />
-                  ))}
+                <div className="h-full flex flex-col items-center justify-center gap-3 text-muted-foreground">
+                  <Loader2 className="size-7 animate-spin text-[#007AFF]" />
+                  <span className="text-xs">正在加载文件…</span>
                 </div>
               ) : fm.items.length === 0 ? (
                 <div className="h-full flex items-center justify-center">
@@ -257,7 +235,7 @@ export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
               ) : fm.viewMode === 'list' ? (
                 <FinderListView fm={fm} />
               ) : (
-                <FinderColumnView fm={fm} />
+                <FinderMediaView fm={fm} />
               )}
             </div>
           </CanvasContextMenu>
@@ -297,6 +275,11 @@ export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
       />
 
       <FinderDialogs fm={fm} />
+
+      <UploadQueueDock
+        tasks={fm.uploadTasks}
+        onClearFinished={fm.clearFinishedUploads}
+      />
     </div>
   );
 };

@@ -54,6 +54,18 @@ export class RestFileSystemService implements IFileSystemService {
     );
   }
 
+  getPreviewUrl(nodeId: string): Promise<string> {
+    const config = this.client.getConfig();
+    const base = config.baseUrl.trim().replace(/\/+$/, '');
+    const params = new URLSearchParams();
+    if (config.sharecode.trim()) params.set('sharecode', config.sharecode.trim());
+    if (config.authToken.trim()) params.set('token', config.authToken.trim());
+    const query = params.toString();
+    return Promise.resolve(
+      `${base}/api/v1/files/${encodeURIComponent(nodeId)}/download${query ? `?${query}` : ''}`
+    );
+  }
+
   saveFileContent(
     nodeId: string,
     content: string,
@@ -143,12 +155,15 @@ export class RestFileSystemService implements IFileSystemService {
   async downloadNode(nodeId: string): Promise<void> {
     const config = this.client.getConfig();
     const base = config.baseUrl.replace(/\/+$/, '');
-    const url = `${base}/api/v1/files/${encodeURIComponent(nodeId)}/download`;
+    const url = new URL(`${base}/api/v1/files/${encodeURIComponent(nodeId)}/download`);
+    if (config.sharecode.trim()) {
+      url.searchParams.set('sharecode', config.sharecode.trim());
+    }
     const headers: Record<string, string> = {};
     if (config.authToken.trim()) {
-      headers['Authorization'] = `Bearer ${config.authToken.trim()}`;
+      headers['X-Auth-Token'] = config.authToken.trim();
     }
-    const resp = await fetch(url, { headers });
+    const resp = await fetch(url.toString(), { headers });
     if (!resp.ok) throw new Error(`下载失败: HTTP ${resp.status}`);
     const blob = await resp.blob();
     const node = await this.getNodeById(nodeId);

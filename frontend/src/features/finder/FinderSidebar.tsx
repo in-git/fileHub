@@ -44,6 +44,50 @@ const FOLDER_ICON_MAP: Record<string, React.ReactNode> = {
 
 export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm }) => {
   const [expandedFolders, setExpandedFolders] = React.useState<Set<string>>(new Set());
+  const [dropTarget, setDropTarget] = React.useState<string | '__root__' | null>(null);
+
+  const isFileDrag = (event: React.DragEvent) =>
+    Array.from(event.dataTransfer.types).includes('Files');
+
+  const isNodeDrag = (event: React.DragEvent) =>
+    Array.from(event.dataTransfer.types).includes('application/x-finder-nodes');
+
+  const handleDragOver = (event: React.DragEvent, targetId: string | null) => {
+    const nodeDrag = isNodeDrag(event);
+    if (!nodeDrag && !isFileDrag(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = nodeDrag ? 'move' : 'copy';
+    setDropTarget(targetId ?? '__root__');
+  };
+
+  const handleDragLeave = (targetId: string | null) => {
+    const marker = targetId ?? '__root__';
+    setDropTarget((previous) => (previous === marker ? null : previous));
+  };
+
+  const handleDrop = async (event: React.DragEvent, targetId: string | null) => {
+    const raw = event.dataTransfer.getData('application/x-finder-nodes');
+    if (raw) {
+      event.preventDefault();
+      event.stopPropagation();
+      setDropTarget(null);
+      try {
+        const ids = (JSON.parse(raw) as string[]).filter((id) => id !== targetId);
+        if (ids.length) await fm.moveNodesTo(ids, targetId);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDropTarget(null);
+    if (event.dataTransfer.files?.length) {
+      await fm.uploadLocalFiles(event.dataTransfer.files, targetId);
+    }
+  };
 
   const foldersByParent = React.useMemo(() => {
     const map = new Map<string | null, FileNode[]>();
@@ -133,11 +177,15 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm }) => {
                     }
                     fm.navigateTo({ parentId: folder.id });
                   }}
+                  onDragOver={(e) => handleDragOver(e, folder.id)}
+                  onDragLeave={() => handleDragLeave(folder.id)}
+                  onDrop={(e) => handleDrop(e, folder.id)}
                   className={cn(
                     'w-full flex items-center gap-2 px-2 py-1 rounded-lg text-[13px] transition-colors',
                     active
                       ? 'bg-sidebar-accent text-foreground font-medium'
-                      : 'text-sidebar-foreground/85 hover:bg-sidebar-accent/70'
+                      : 'text-sidebar-foreground/85 hover:bg-sidebar-accent/70',
+                    dropTarget === folder.id && 'ring-2 ring-[#007AFF] bg-[#007AFF]/12'
                   )}
                 >
                   <span className="shrink-0">
@@ -242,11 +290,15 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm }) => {
             <button
               type="button"
               onClick={() => fm.navigateTo({ parentId: null })}
+              onDragOver={(e) => handleDragOver(e, null)}
+              onDragLeave={() => handleDragLeave(null)}
+              onDrop={(e) => handleDrop(e, null)}
               className={cn(
                 'w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] transition-colors',
                 isNavActive({ parentId: null })
                   ? 'bg-sidebar-accent text-foreground font-medium'
-                  : 'text-sidebar-foreground/85 hover:bg-sidebar-accent/70'
+                  : 'text-sidebar-foreground/85 hover:bg-sidebar-accent/70',
+                dropTarget === '__root__' && 'ring-2 ring-[#007AFF] bg-[#007AFF]/12'
               )}
             >
               <HardDrive className="size-4 text-[#007AFF] shrink-0" />

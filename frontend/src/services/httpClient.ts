@@ -49,6 +49,10 @@ export class HttpClient {
         }
       });
     }
+    const sharecode = this.config.sharecode.trim();
+    if (sharecode) {
+      url.searchParams.set('sharecode', sharecode);
+    }
     return base.startsWith('http') ? url.toString() : `${url.pathname}${url.search}`;
   }
 
@@ -58,7 +62,7 @@ export class HttpClient {
       ...extra,
     };
     if (this.config.authToken.trim()) {
-      headers['Authorization'] = `Bearer ${this.config.authToken.trim()}`;
+      headers['X-Auth-Token'] = this.config.authToken.trim();
     }
     return headers;
   }
@@ -146,7 +150,7 @@ export class HttpClient {
       xhr.timeout = this.config.timeoutMs;
 
       if (this.config.authToken.trim()) {
-        xhr.setRequestHeader('Authorization', `Bearer ${this.config.authToken.trim()}`);
+        xhr.setRequestHeader('X-Auth-Token', this.config.authToken.trim());
       }
 
       xhr.upload.onprogress = (evt) => {

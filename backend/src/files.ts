@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express';
+import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -10,12 +11,27 @@ import {
   getExtension,
   rowToNode,
   storagePath,
+  STORAGE_DIR,
   TMP_DIR,
   type NodeRow,
   type UserRow,
 } from './db';
 
-const QUOTA_BYTES = 15 * 1024 * 1024 * 1024;
+const FALLBACK_QUOTA_BYTES = 15 * 1024 * 1024 * 1024;
+
+/** 动态读取存储盘容量，可通过 FILEHUB_QUOTA_BYTES 覆盖。 */
+function totalQuotaBytes(): number {
+  const configured = Number(process.env.FILEHUB_QUOTA_BYTES || '');
+  if (Number.isFinite(configured) && configured > 0) return configured;
+  try {
+    const stats = fs.statfsSync(STORAGE_DIR);
+    const total = Number(stats.bsize) * Number(stats.blocks);
+    if (Number.isFinite(total) && total > 0) return total;
+  } catch {
+    // 读取磁盘信息失败时回退到默认配额
+  }
+  return FALLBACK_QUOTA_BYTES;
+}
 
 const MIME_BY_EXT: Record<string, string> = {
   md: 'text/markdown',
@@ -62,6 +78,81 @@ const TEXT_MIMES = new Set([
 function inferMime(name: string): string {
   const ext = getExtension(name);
   return (ext && MIME_BY_EXT[ext]) || 'application/octet-stream';
+}
+
+/** 按文件头识别真实类型，避免仅有 URL/错误扩展名的图片被存成 octet-stream。 */
+export function sniffMimeFromBuffer(buffer: Buffer): string | null {
+  if (!buffer || buffer.length < 4) return null;
+  const ascii = (start: number, end: number) =>
+    buffer.toString('ascii', start, Math.min(end, buffer.length));
+
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
+  if (
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  const head6 = ascii(0, 6);
+  if (head6 === 'GIF87a' || head6 === 'GIF89a') return 'image/gif';
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp';
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WAVE') return 'audio/wav';
+  if (buffer[0] === 0x42 && buffer[1] === 0x4d) return 'image/bmp';
+  if (ascii(4, 8) === 'ftyp') {
+    const brand = ascii(8, 12).toLowerCase();
+    if (brand.startsWith('avi')) return 'image/avif';
+    if (brand.startsWith('hei') || brand === 'mif1' || brand === 'msf1') return 'image/heic';
+    if (brand === 'qt  ') return 'video/quicktime';
+    if (['isom', 'iso2', 'mp41', 'mp42', 'avc1', 'dash'].includes(brand)) return 'video/mp4';
+  }
+  if (
+    buffer.length >= 4 &&
+    buffer[0] === 0x1a &&
+    buffer[1] === 0x45 &&
+    buffer[2] === 0xdf &&
+    buffer[3] === 0xa3
+  ) {
+    return 'video/webm';
+  }
+  if (ascii(0, 5) === '%PDF-') return 'application/pdf';
+  if (buffer[0] === 0x50 && buffer[1] === 0x4b && (buffer[2] === 0x03 || buffer[2] === 0x05)) {
+    return 'application/zip';
+  }
+  if (ascii(0, 3) === 'ID3') return 'audio/mpeg';
+  if (buffer[0] === 0xff && (buffer[1] === 0xfb || buffer[1] === 0xf3 || buffer[1] === 0xf2)) {
+    return 'audio/mpeg';
+  }
+  if (ascii(0, 4) === 'OggS') return 'audio/ogg';
+
+  const text = buffer.toString('utf8', 0, Math.min(512, buffer.length)).trimStart().toLowerCase();
+  if (
+    text.startsWith('<svg') ||
+    ((text.startsWith('<?xml') || text.startsWith('<!--')) && text.includes('<svg'))
+  ) {
+    return 'image/svg+xml';
+  }
+  return null;
+}
+
+function sniffFileMime(filePath: string): string | null {
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const buffer = Buffer.alloc(512);
+      const bytes = fs.readSync(fd, buffer, 0, buffer.length, 0);
+      return sniffMimeFromBuffer(buffer.subarray(0, bytes));
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
 }
 
 function isTextMime(mime: string): boolean {
@@ -285,6 +376,39 @@ function decodeOriginalName(name: string): string {
   return decoded.includes('\uFFFD') ? name : decoded;
 }
 
+const UPLOAD_ID_PATTERN = /^[a-zA-Z0-9-]{8,64}$/;
+
+interface UploadMeta {
+  userId: string;
+  parentId: string | null;
+  name: string;
+  size: number;
+  mimeType: string;
+  createdAt: string;
+}
+
+function uploadPaths(userId: string, uploadId: string) {
+  const base = path.join(TMP_DIR, `upload-${userId}-${uploadId}`);
+  return { part: `${base}.part`, meta: `${base}.json` };
+}
+
+function readUploadMeta(userId: string, uploadId: string): UploadMeta | null {
+  if (!UPLOAD_ID_PATTERN.test(uploadId)) return null;
+  try {
+    const meta = JSON.parse(
+      fs.readFileSync(uploadPaths(userId, uploadId).meta, 'utf8')
+    ) as UploadMeta;
+    return meta.userId === userId ? meta : null;
+  } catch {
+    return null;
+  }
+}
+
+function partSizeOf(userId: string, uploadId: string): number {
+  const { part } = uploadPaths(userId, uploadId);
+  return fs.existsSync(part) ? fs.statSync(part).size : 0;
+}
+
 const upload = multer({
   dest: TMP_DIR,
   limits: { fileSize: 512 * 1024 * 1024 },
@@ -371,7 +495,7 @@ filesRouter.post(
           name,
           kind: 'file',
           size: file.size,
-          mimeType: file.mimetype || inferMime(name),
+          mimeType: sniffFileMime(file.path) || file.mimetype || inferMime(name),
         });
         fs.mkdirSync(path.dirname(storagePath(user.id, node.id)), { recursive: true });
         fs.renameSync(file.path, storagePath(user.id, node.id));
@@ -384,6 +508,140 @@ filesRouter.post(
       });
       throw err;
     }
+  })
+);
+
+// ---------- 分片上传（断点续传） ----------
+filesRouter.post(
+  '/uploads/init',
+  handle((req, res) => {
+    const user = currentUser(res);
+    const uploadId = String(req.body?.uploadId || '');
+    const name = String(req.body?.name || '').trim();
+    const size = Number(req.body?.size);
+    const parentRaw = req.body?.parentId;
+    const parentId = parentRaw && parentRaw !== 'root' ? String(parentRaw) : null;
+
+    if (!UPLOAD_ID_PATTERN.test(uploadId) || !name || !Number.isFinite(size) || size < 0) {
+      fail(res, 400, '上传参数无效');
+      return;
+    }
+    if (parentId) {
+      const parent = getNode(user.id, parentId);
+      if (!parent || parent.kind !== 'folder' || parent.is_trashed) {
+        fail(res, 404, '目标目录不存在');
+        return;
+      }
+    }
+
+    const paths = uploadPaths(user.id, uploadId);
+    const existing = readUploadMeta(user.id, uploadId);
+    if (existing && existing.size !== size) {
+      fail(res, 409, '断点记录与文件不一致，请重新上传');
+      return;
+    }
+
+    // 已有断点记录时以本次请求的目标目录/文件名为准，
+    // 避免同一 uploadId 续传到上一次选择的目录。
+    if (!existing || existing.parentId !== parentId || existing.name !== name) {
+      const meta: UploadMeta = {
+        userId: user.id,
+        parentId,
+        name,
+        size,
+        mimeType: String(req.body?.mimeType || inferMime(name)),
+        createdAt: existing?.createdAt ?? new Date().toISOString(),
+      };
+      fs.writeFileSync(paths.meta, JSON.stringify(meta));
+      if (!fs.existsSync(paths.part)) fs.writeFileSync(paths.part, Buffer.alloc(0));
+    }
+
+    ok(res, { uploadId, offset: partSizeOf(user.id, uploadId), size });
+  })
+);
+
+filesRouter.put(
+  '/uploads/:uploadId/chunk',
+  express.raw({ type: 'application/octet-stream', limit: '16mb' }),
+  handle((req, res) => {
+    const user = currentUser(res);
+    const uploadId = req.params.uploadId;
+    const meta = readUploadMeta(user.id, uploadId);
+    if (!meta) {
+      fail(res, 404, '上传会话不存在或已过期');
+      return;
+    }
+
+    const chunk = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (!chunk.length) {
+      fail(res, 400, '分片内容为空');
+      return;
+    }
+
+    const offset = Number(req.query.offset);
+    const current = partSizeOf(user.id, uploadId);
+    if (!Number.isFinite(offset) || offset < 0 || offset !== current) {
+      fail(res, 409, `偏移不一致，当前已接收 ${current} 字节`);
+      return;
+    }
+    if (current + chunk.length > meta.size) {
+      fail(res, 400, '分片超出文件总大小');
+      return;
+    }
+
+    const { part } = uploadPaths(user.id, uploadId);
+    fs.appendFileSync(part, chunk);
+    ok(res, { uploadId, offset: current + chunk.length, size: meta.size });
+  })
+);
+
+filesRouter.post(
+  '/uploads/:uploadId/complete',
+  handle((req, res) => {
+    const user = currentUser(res);
+    const uploadId = req.params.uploadId;
+    const meta = readUploadMeta(user.id, uploadId);
+    if (!meta) {
+      fail(res, 404, '上传会话不存在或已过期');
+      return;
+    }
+
+    const paths = uploadPaths(user.id, uploadId);
+    const current = partSizeOf(user.id, uploadId);
+    if (current !== meta.size) {
+      fail(res, 409, `文件尚未上传完成 (${current}/${meta.size})`);
+      return;
+    }
+
+    const name = uniqueName(user.id, meta.parentId, meta.name);
+    const node = insertNode(user, {
+      parentId: meta.parentId,
+      name,
+      kind: 'file',
+      size: meta.size,
+      mimeType: sniffFileMime(paths.part) || meta.mimeType || inferMime(name),
+    });
+    fs.mkdirSync(path.dirname(storagePath(user.id, node.id)), { recursive: true });
+    fs.renameSync(paths.part, storagePath(user.id, node.id));
+    fs.rmSync(paths.meta, { force: true });
+
+    ok(res, rowToNode(node, user.username), 201);
+  })
+);
+
+filesRouter.delete(
+  '/uploads/:uploadId',
+  handle((req, res) => {
+    const user = currentUser(res);
+    const uploadId = req.params.uploadId;
+    if (!UPLOAD_ID_PATTERN.test(uploadId)) {
+      fail(res, 400, '上传标识无效');
+      return;
+    }
+    const paths = uploadPaths(user.id, uploadId);
+    fs.rmSync(paths.part, { force: true });
+    fs.rmSync(paths.meta, { force: true });
+    ok(res, { canceled: true });
   })
 );
 
@@ -589,7 +847,7 @@ filesRouter.get(
     const trashBytes = trashed.reduce((sum, row) => sum + row.size, 0);
     ok(res, {
       usedBytes: usedBytes + trashBytes,
-      totalBytes: QUOTA_BYTES,
+      totalBytes: totalQuotaBytes(),
       fileCount: active.filter((row) => row.kind === 'file').length,
       folderCount: active.filter((row) => row.kind === 'folder').length,
       trashBytes,
@@ -628,7 +886,9 @@ filesRouter.post(
       name,
       kind: 'file',
       size: buffer.length,
-      mimeType: req.body?.mimeType ? String(req.body.mimeType) : inferMime(name),
+      mimeType:
+        sniffMimeFromBuffer(buffer) ||
+        (req.body?.mimeType ? String(req.body.mimeType) : inferMime(name)),
     });
     writeStorage(user.id, node.id, buffer);
     ok(res, rowToNode(node, user.username), 201);
@@ -710,11 +970,18 @@ filesRouter.put(
         : Buffer.from(content, 'utf8');
 
     writeStorage(user.id, row.id, buffer);
-    db.prepare('UPDATE nodes SET size = ?, updated_at = ? WHERE id = ?').run(
-      buffer.length,
-      new Date().toISOString(),
-      row.id
-    );
+    const sniffed = sniffMimeFromBuffer(buffer);
+    if (sniffed) {
+      db.prepare(
+        'UPDATE nodes SET size = ?, mime_type = ?, updated_at = ? WHERE id = ?'
+      ).run(buffer.length, sniffed, new Date().toISOString(), row.id);
+    } else {
+      db.prepare('UPDATE nodes SET size = ?, updated_at = ? WHERE id = ?').run(
+        buffer.length,
+        new Date().toISOString(),
+        row.id
+      );
+    }
     ok(res, rowToNode(getNode(user.id, row.id)!, user.username));
   })
 );

@@ -7,8 +7,8 @@
 
   const MODAL_ID = '__filehub_modal_root__';
   const DROP_FRAME_ID = '__filehub_drop_frame';
-  const DROP_WIDTH = 540;
-  const DROP_HEIGHT = 380;
+  const DROP_WIDTH = 640;
+  const DROP_HEIGHT = 440;
   const EDGE_MARGIN = 16;
 
   // ---------- 全屏模态框（点击扩展图标） ----------
@@ -112,19 +112,17 @@
 
   window.__filehubToggleModal = toggleModal;
 
-  // ---------- 图片拖拽上传容器 ----------
+  // ---------- 上传容器（右键上传 / 拖拽进入） ----------
   let dropFrame = null;
-  let droppedInside = false;
-  let lastRect = null;
-  let moveOverlay = null;
-  let moveOffset = null;
   let frameReady = false;
   let pendingPrefill = null;
-  let minimizedFrame = false;
-  let minimizeBadge = null;
+  let lastContextPoint = null;
   let lastContextImage = null;
-  let draggingImage = null;
   let prefillSeq = 0;
+  let moveOverlay = null;
+  let moveOffset = null;
+  let pageDragImage = null;
+  let dragCatcher = null;
 
   const postToFrame = (message) => {
     if (dropFrame && dropFrame.contentWindow) {
@@ -140,16 +138,6 @@
     } catch {
       return 'image.png';
     }
-  };
-
-  const hasFilesType = (dataTransfer) => {
-    if (!dataTransfer) return false;
-    const types = dataTransfer.types;
-    if (!types) return false;
-    for (const type of types) {
-      if (type === 'Files') return true;
-    }
-    return false;
   };
 
   const captureToDataUrl = async (img) => {
@@ -176,16 +164,6 @@
     if (!frameReady || !pendingPrefill) return;
     postToFrame({ type: 'filehub-drop:prefill', ...pendingPrefill });
     pendingPrefill = null;
-  };
-
-  const hasImageFile = (dataTransfer) => {
-    if (!dataTransfer) return false;
-    const items = dataTransfer.items;
-    if (!items || !items.length) return false;
-    for (const item of items) {
-      if (item.kind === 'file' && /^image\//i.test(item.type || '')) return true;
-    }
-    return false;
   };
 
   function ensureDropFrame(clientX, clientY) {
@@ -220,21 +198,17 @@
     });
     document.documentElement.appendChild(dropFrame);
 
-    lastRect = { left, top, width, height };
-    droppedInside = false;
     frameReady = false;
   }
 
   function destroyDropFrame() {
     if (!dropFrame) return;
+    removeDragCatcher();
+    endMove();
     dropFrame.remove();
     dropFrame = null;
-    droppedInside = false;
-    lastRect = null;
     frameReady = false;
     pendingPrefill = null;
-    minimizedFrame = false;
-    hideMinimizeBadge();
   }
 
   function beginMove(localX, localY) {
@@ -257,90 +231,16 @@
     if (!dropFrame || !moveOffset) return;
     const width = dropFrame.offsetWidth;
     const height = dropFrame.offsetHeight;
-    const left = Math.min(
-      Math.max(0, event.clientX - moveOffset.x),
-      window.innerWidth - width
-    );
-    const top = Math.min(
-      Math.max(0, event.clientY - moveOffset.y),
-      window.innerHeight - height
-    );
+    const left = Math.min(Math.max(0, event.clientX - moveOffset.x), window.innerWidth - width);
+    const top = Math.min(Math.max(0, event.clientY - moveOffset.y), window.innerHeight - height);
     dropFrame.style.left = `${left}px`;
     dropFrame.style.top = `${top}px`;
-    lastRect = { left, top, width, height };
   }
 
   function endMove() {
     if (moveOverlay) moveOverlay.remove();
     moveOverlay = null;
     moveOffset = null;
-  }
-
-  function showMinimizeBadge() {
-    if (minimizeBadge) return;
-    minimizeBadge = document.createElement('button');
-    minimizeBadge.type = 'button';
-    minimizeBadge.setAttribute('aria-label', '恢复 FileHub 上传窗口');
-    minimizeBadge.innerHTML =
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="22" height="22"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>';
-    Object.assign(minimizeBadge.style, {
-      position: 'fixed',
-      right: `${EDGE_MARGIN}px`,
-      bottom: `${EDGE_MARGIN}px`,
-      width: '48px',
-      height: '48px',
-      border: '0',
-      borderRadius: '50%',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      background: 'linear-gradient(145deg, #0a84ff, #0060df)',
-      color: '#ffffff',
-      cursor: 'pointer',
-      zIndex: '2147483646',
-      boxShadow: '0 8px 24px rgba(0, 96, 223, 0.45)',
-    });
-    minimizeBadge.addEventListener('click', () => {
-      hideMinimizeBadge();
-      if (!dropFrame) return;
-      dropFrame.style.display = 'block';
-      restoreDropFrame();
-      postToFrame({ type: 'filehub-drop:expand' });
-    });
-    document.documentElement.appendChild(minimizeBadge);
-  }
-
-  function hideMinimizeBadge() {
-    if (!minimizeBadge) return;
-    minimizeBadge.remove();
-    minimizeBadge = null;
-  }
-
-  function minimizeDropFrame() {
-    if (!dropFrame) return;
-    const rect = dropFrame.getBoundingClientRect();
-    lastRect = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-    minimizedFrame = true;
-    dropFrame.style.display = 'none';
-    showMinimizeBadge();
-  }
-
-  function restoreDropFrame() {
-    if (!dropFrame) return;
-    minimizedFrame = false;
-    hideMinimizeBadge();
-    dropFrame.style.display = 'block';
-    const rect = lastRect || {
-      left: EDGE_MARGIN,
-      top: EDGE_MARGIN,
-      width: DROP_WIDTH,
-      height: DROP_HEIGHT,
-    };
-    dropFrame.style.left = `${rect.left}px`;
-    dropFrame.style.top = `${rect.top}px`;
-    dropFrame.style.width = `${rect.width}px`;
-    dropFrame.style.height = `${rect.height}px`;
-    dropFrame.style.borderRadius = '14px';
   }
 
   window.addEventListener('message', (event) => {
@@ -351,17 +251,8 @@
         frameReady = true;
         flushPendingPrefill();
         break;
-      case 'filehub-drop:dropped':
-        droppedInside = true;
-        break;
       case 'filehub-drop:move-start':
         beginMove(data.x, data.y);
-        break;
-      case 'filehub-drop:minimize':
-        minimizeDropFrame();
-        break;
-      case 'filehub-drop:restore':
-        restoreDropFrame();
         break;
       case 'filehub-drop:close':
         destroyDropFrame();
@@ -375,68 +266,82 @@
   });
 
   document.addEventListener(
-    'dragstart',
-    (event) => {
-      const target = event.target;
-      const img = target instanceof Element ? target.closest('img') : null;
-      draggingImage = img instanceof HTMLImageElement ? img : null;
-    },
-    true
-  );
-
-  document.addEventListener(
-    'dragenter',
-    (event) => {
-      if (dropFrame) return;
-      if (hasImageFile(event.dataTransfer) || hasFilesType(event.dataTransfer)) {
-        ensureDropFrame(event.clientX, event.clientY);
-        return;
-      }
-      if (draggingImage) {
-        const image = draggingImage;
-        draggingImage = null;
-        openDropWithImage(
-          event.clientX,
-          event.clientY,
-          image.currentSrc || image.src,
-          image
-        );
-      }
-    },
-    true
-  );
-
-  document.addEventListener(
-    'dragover',
-    (event) => {
-      if (dropFrame) return;
-      if (!hasImageFile(event.dataTransfer) && !hasFilesType(event.dataTransfer)) return;
-      ensureDropFrame(event.clientX, event.clientY);
-    },
-    true
-  );
-
-  document.addEventListener(
-    'dragend',
-    () => {
-      draggingImage = null;
-    },
-    true
-  );
-
-  let lastContextPoint = null;
-  document.addEventListener(
     'contextmenu',
     (event) => {
+      lastContextPoint = { x: event.clientX, y: event.clientY };
       const target = event.target;
       const img = target instanceof Element ? target.closest('img') : null;
-      if (img instanceof HTMLImageElement) {
-        lastContextPoint = { x: event.clientX, y: event.clientY };
-        lastContextImage = img;
-      }
+      lastContextImage = img instanceof HTMLImageElement ? img : null;
     },
     true
   );
+
+  function draggedImageSrc(event) {
+    if (pageDragImage instanceof HTMLImageElement) {
+      return pageDragImage.currentSrc || pageDragImage.src;
+    }
+    const transfer = event.dataTransfer;
+    if (!transfer) return '';
+    const uriList = transfer.getData('text/uri-list') || '';
+    const uri = uriList
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line && !line.startsWith('#'));
+    if (!uri) return '';
+    return /^data:image\//i.test(uri) || /^(https?:|blob:)/i.test(uri) ? uri : '';
+  }
+
+  function removeDragCatcher() {
+    if (dragCatcher) {
+      dragCatcher.remove();
+      dragCatcher = null;
+    }
+    pageDragImage = null;
+  }
+
+  // 容器打开时，在容器上方铺一层透明承接层，让网页内拖拽的图片能落到父页面。
+  function ensureDragCatcher() {
+    if (!dropFrame || dragCatcher) return;
+    const rect = dropFrame.getBoundingClientRect();
+    dragCatcher = document.createElement('div');
+    Object.assign(dragCatcher.style, {
+      position: 'fixed',
+      left: `${rect.left}px`,
+      top: `${rect.top}px`,
+      width: `${rect.width}px`,
+      height: `${rect.height}px`,
+      zIndex: '2147483646',
+      background: 'transparent',
+    });
+    dragCatcher.addEventListener('dragover', (event) => {
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    });
+    dragCatcher.addEventListener('drop', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const src = draggedImageSrc(event);
+      const image = pageDragImage;
+      removeDragCatcher();
+      if (src) openDropWithImage(event.clientX, event.clientY, src, image);
+    });
+    document.documentElement.appendChild(dragCatcher);
+  }
+
+  document.addEventListener(
+    'dragstart',
+    (event) => {
+      if (!dropFrame) return;
+      const target = event.target;
+      const image = target instanceof Element ? target.closest('img') : null;
+      if (!(image instanceof HTMLImageElement)) return;
+      pageDragImage = image;
+      ensureDragCatcher();
+    },
+    true
+  );
+
+  document.addEventListener('dragend', () => removeDragCatcher(), true);
 
   async function openDropWithImage(x, y, src, img) {
     if (!src) return;
@@ -444,9 +349,6 @@
 
     if (!dropFrame) {
       ensureDropFrame(x, y);
-    } else if (minimizedFrame) {
-      restoreDropFrame();
-      postToFrame({ type: 'filehub-drop:expand' });
     }
 
     const dataUrl = await captureToDataUrl(img);
@@ -462,15 +364,93 @@
     if (!message) return;
     if (message.type === 'filehub:toggle-modal') {
       toggleModal();
-    } else if (message.type === 'filehub:open-drop' && message.src) {
+    } else if (message.type === 'filehub:open-drop') {
       const point = lastContextPoint || {
         x: Math.round(window.innerWidth / 2),
         y: Math.round(window.innerHeight / 3),
       };
-      const image = lastContextImage;
+      const src = message.src || '';
+      const image = src ? lastContextImage : null;
       lastContextPoint = null;
       lastContextImage = null;
-      openDropWithImage(point.x, point.y, message.src, image);
+      if (src) {
+        openDropWithImage(point.x, point.y, src, image);
+      } else {
+        ensureDropFrame(point.x, point.y);
+      }
+    }
+  });
+
+  // ---------- 与网页端互通后端地址 / 登录态 ----------
+  const SYNC_CONFIG_KEY = 'finder_backend_config_v1';
+  const SYNC_SESSION_KEY = 'finder_auth_session_v1';
+  const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+  let backendOrigin = '';
+
+  const refreshBackendOrigin = () => {
+    try {
+      chrome.storage.local.get([SYNC_CONFIG_KEY], (items) => {
+        const config = items && items[SYNC_CONFIG_KEY];
+        try {
+          backendOrigin = config && config.baseUrl ? new URL(config.baseUrl).origin : '';
+        } catch {
+          backendOrigin = '';
+        }
+      });
+    } catch {
+      backendOrigin = '';
+    }
+  };
+
+  const isTrustedPage = () => {
+    const { protocol, hostname, origin } = window.location;
+    if (protocol !== 'http:' && protocol !== 'https:') return false;
+    if (LOCAL_HOSTS.includes(hostname)) return true;
+    return Boolean(backendOrigin) && origin === backendOrigin;
+  };
+
+  const postSyncState = () => {
+    chrome.storage.local.get([SYNC_CONFIG_KEY, SYNC_SESSION_KEY], (items) => {
+      window.postMessage(
+        {
+          type: 'filehub:sync-state',
+          source: 'filehub-extension',
+          config: items[SYNC_CONFIG_KEY],
+          session: items[SYNC_SESSION_KEY],
+        },
+        '*'
+      );
+    });
+  };
+
+  refreshBackendOrigin();
+
+  try {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local') return;
+      if (changes[SYNC_CONFIG_KEY]) refreshBackendOrigin();
+      if (!isTrustedPage()) return;
+      if (changes[SYNC_CONFIG_KEY] || changes[SYNC_SESSION_KEY]) postSyncState();
+    });
+  } catch {
+    // ignore
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.source !== window) return;
+    const data = event.data;
+    if (!data || typeof data.type !== 'string') return;
+    if (data.type !== 'filehub:sync-pull' && data.type !== 'filehub:sync-update') return;
+    if (!isTrustedPage()) return;
+    if (data.type === 'filehub:sync-pull') {
+      postSyncState();
+      return;
+    }
+    const payload = {};
+    if ('config' in data) payload[SYNC_CONFIG_KEY] = data.config;
+    if ('session' in data) payload[SYNC_SESSION_KEY] = data.session;
+    if (Object.keys(payload).length) {
+      chrome.storage.local.set(payload);
     }
   });
 })();

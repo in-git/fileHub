@@ -1,6 +1,6 @@
 import cors from 'cors';
 import express, { type ErrorRequestHandler } from 'express';
-import { authRouter, requireAuth } from './auth';
+import { authRouter, requireOwner } from './auth';
 import { filesRouter } from './files';
 
 const app = express();
@@ -13,7 +13,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.use('/api/v1/auth', authRouter);
-app.use('/api/v1', requireAuth, filesRouter);
+app.use('/api/v1', requireOwner, filesRouter);
 
 const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
   const status =

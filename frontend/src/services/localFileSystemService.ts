@@ -28,7 +28,7 @@ function createSeedData(): SeedState {
 
   const mdContent = `# 2026 Q4 产品设计规范
 
-欢迎使用 **Finder Workspace** 文件管理系统。这是一个按苹果 macOS 设计语言构建的模块化文件空间。
+欢迎使用 **文龙多通网盘**。这是一个按苹果 macOS 设计语言构建的模块化文件空间。
 
 ## 核心能力清单
 
@@ -748,6 +748,11 @@ export class LocalFileSystemService implements IFileSystemService {
     return payload;
   }
 
+  async getPreviewUrl(nodeId: string): Promise<string> {
+    const payload = await this.getFileContent(nodeId);
+    return payload.encoding === 'data-url' ? payload.content : '';
+  }
+
   async saveFileContent(
     nodeId: string,
     content: string,
@@ -1257,9 +1262,20 @@ export class LocalFileSystemService implements IFileSystemService {
     const trashed = this.nodes.filter((n) => n.isTrashed);
     const usedBytes = active.reduce((sum, n) => sum + n.size, 0);
     const trashBytes = trashed.reduce((sum, n) => sum + n.size, 0);
+
+    let totalBytes = TOTAL_QUOTA_BYTES;
+    try {
+      const estimate = await navigator.storage?.estimate?.();
+      if (estimate?.quota && estimate.quota > 0) {
+        totalBytes = estimate.quota;
+      }
+    } catch {
+      // 浏览器不支持存储用量估算时使用默认配额
+    }
+
     return {
       usedBytes: usedBytes + trashBytes,
-      totalBytes: TOTAL_QUOTA_BYTES,
+      totalBytes,
       fileCount: active.filter((n) => n.kind === 'file').length,
       folderCount: active.filter((n) => n.kind === 'folder').length,
       trashBytes,

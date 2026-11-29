@@ -3,13 +3,13 @@ import {
   ArrowDownAZ,
   ChevronLeft,
   ChevronRight,
-  Columns3,
   FileCode2,
   FilePlus2,
   FileSpreadsheet,
   FileText,
   FolderPlus,
   Globe,
+  Images,
   LayoutGrid,
   List,
   Moon,
@@ -120,7 +120,7 @@ export const FinderToolbar: React.FC<FinderToolbarProps> = ({
             [
               { id: 'grid', icon: LayoutGrid, label: '图标' },
               { id: 'list', icon: List, label: '列表' },
-              { id: 'column', icon: Columns3, label: '分栏' },
+              { id: 'media', icon: Images, label: '媒体' },
             ] as Array<{ id: ViewMode; icon: React.ComponentType<{ className?: string }>; label: string }>
           ).map((item) => {
             const Icon = item.icon;

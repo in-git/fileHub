@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "FileHub 文件空间",
-  "version": "1.0.7",
-  "description": "点击图标在当前页面以模态窗口打开 FileHub 文件工作台，拖拽图片可直接上传。",
+  "name": "文龙多通网盘",
+  "version": "1.0.32",
+  "description": "点击图标在当前页面以模态窗口打开文龙多通网盘；右键图片上传时先选择目录，再进入上传队列。",
   "action": {
-    "default_title": "打开 FileHub"
+    "default_title": "打开文龙多通网盘"
   },
   "background": {
     "service_worker": "background.js"
@@ -16,7 +16,7 @@
       "run_at": "document_idle"
     }
   ],
-  "permissions": ["scripting", "activeTab", "contextMenus"],
+  "permissions": ["scripting", "activeTab", "contextMenus", "storage"],
   "host_permissions": ["http://localhost:8080/*", "<all_urls>"],
   "web_accessible_resources": [
     {

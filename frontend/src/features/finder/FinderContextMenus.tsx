@@ -17,7 +17,7 @@ import {
   Info,
   LayoutGrid,
   List,
-  Columns3,
+  Images,
   Pencil,
   RefreshCw,
   RotateCcw,
@@ -414,9 +414,9 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
                 <List className="size-4" />
                 列表视图
               </ContextMenuRadioItem>
-              <ContextMenuRadioItem value="column">
-                <Columns3 className="size-4" />
-                分栏视图
+              <ContextMenuRadioItem value="media">
+                <Images className="size-4" />
+                媒体视图
               </ContextMenuRadioItem>
             </ContextMenuRadioGroup>
           </ContextMenuSubContent>

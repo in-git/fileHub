@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Download, Info, Save } from 'lucide-react';
 import { toast } from 'sonner';
+import { cn } from 'cn';
 import {
   Dialog,
   DialogContent,
@@ -109,7 +110,10 @@ export const QuickLookModal: React.FC<QuickLookModalProps> = ({
     <Dialog open={!!node} onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         showCloseButton={true}
-        className="sm:max-w-5xl w-[94vw] h-[84vh] p-0 gap-0 flex flex-col overflow-hidden rounded-2xl border border-border shadow-2xl"
+        className={cn(
+          'sm:max-w-5xl w-[94vw] h-[84vh] p-0 gap-0 flex flex-col overflow-hidden rounded-2xl border border-border shadow-2xl',
+          capability === 'image' && 'sm:max-w-[84vw] w-[84vw] h-[94vh]'
+        )}
       >
         <DialogHeader className="flex-row items-center justify-between gap-4 px-4 py-3 pr-11 border-b border-border bg-muted/50 shrink-0">
           <div className="flex items-center gap-3 min-w-0">

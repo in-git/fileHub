@@ -1,5 +1,14 @@
 import * as React from 'react';
-import { FolderOpen, Loader2, LockKeyhole, Moon, ShieldCheck, Sun, UserRound } from 'lucide-react';
+import {
+  FolderOpen,
+  Link2,
+  Loader2,
+  LockKeyhole,
+  Moon,
+  Server,
+  Sun,
+  UserRound,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from 'cn';
 import wallpaper from '@/src/assets/images/macos_sequoia_abstract_1795939804035.jpg';
@@ -7,6 +16,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { authService } from '@/src/services/authService';
+import { serviceRegistry } from '@/src/services/serviceRegistry';
+import { ConnectionSettingsDialog } from '@/src/features/finder/ConnectionSettingsDialog';
 import type { ThemeMode } from '@/src/hooks/useTheme';
 
 interface AuthScreenProps {
@@ -23,6 +34,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ theme, onToggleTheme }) 
   const [confirm, setConfirm] = React.useState('');
   const [error, setError] = React.useState('');
   const [loading, setLoading] = React.useState(false);
+  const [connectionOpen, setConnectionOpen] = React.useState(false);
+
+  const [, forceUpdate] = React.useReducer((x) => x + 1, 0);
+  React.useEffect(() => serviceRegistry.subscribe(() => forceUpdate()), []);
+
+  const configured = authService.isConfigured();
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
@@ -61,7 +78,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ theme, onToggleTheme }) 
         toast.success('注册成功，已自动登录');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : '操作失败，请稍后重试');
+      toast.error(err instanceof Error ? err.message : '操作失败，请稍后重试');
     } finally {
       setLoading(false);
     }
@@ -76,16 +93,29 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ theme, onToggleTheme }) 
       />
       <div className="absolute inset-0 bg-gradient-to-b from-background/30 via-background/60 to-background/95" />
 
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        onClick={onToggleTheme}
-        className="absolute top-5 right-5 rounded-full bg-background/60 backdrop-blur-xl"
-        aria-label="切换主题"
-      >
-        {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
-      </Button>
+      <div className="absolute top-5 right-5 flex items-center gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={() => setConnectionOpen(true)}
+          className="rounded-full bg-background/60 backdrop-blur-xl"
+          title="配置后端连接"
+          aria-label="配置后端连接"
+        >
+          <Link2 className="size-4" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={onToggleTheme}
+          className="rounded-full bg-background/60 backdrop-blur-xl"
+          aria-label="切换主题"
+        >
+          {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
+        </Button>
+      </div>
 
       <div className="relative w-full max-w-[420px] px-5">
         <div className="rounded-[28px] border border-border bg-card/80 backdrop-blur-2xl shadow-[0_24px_80px_rgba(0,0,0,0.18)] overflow-hidden">
@@ -101,113 +131,141 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ theme, onToggleTheme }) 
                 <FolderOpen className="size-6 text-white" />
               </div>
               <div>
-                <h1 className="font-heading text-xl font-semibold tracking-tight">FileHub</h1>
-                <p className="text-xs text-muted-foreground">安全文件空间 · 国密通信</p>
+                <h1 className="font-heading text-xl font-semibold tracking-tight">文龙多通网盘</h1>
               </div>
             </div>
 
-            <div className="mt-5 grid grid-cols-2 gap-1 rounded-xl bg-muted p-1">
-              {(
-                [
-                  ['login', '登录'],
-                  ['register', '注册'],
-                ] as Array<[AuthMode, string]>
-              ).map(([value, label]) => (
+            {configured ? (
+              <>
                 <button
-                  key={value}
                   type="button"
-                  onClick={() => switchMode(value)}
-                  className={cn(
-                    'h-8 rounded-lg text-sm font-medium transition-all',
-                    mode === value
-                      ? 'bg-card text-foreground shadow-sm'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
+                  onClick={() => setConnectionOpen(true)}
+                  className="mt-4 w-full flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2 text-left transition-colors hover:bg-muted/70"
+                  title="修改后端连接"
                 >
-                  {label}
+                  <span className="flex items-center gap-1.5 min-w-0 text-[11px] font-mono text-muted-foreground">
+                    <Server className="size-3.5 shrink-0 text-[#007AFF]" />
+                    <span className="truncate">{authService.getBaseUrl()}</span>
+                  </span>
+                  <span className="shrink-0 text-[11px] text-[#007AFF]">修改</span>
                 </button>
-              ))}
-            </div>
 
-            <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="auth-username" className="text-xs">
-                  用户名
-                </Label>
-                <div className="relative">
-                  <UserRound className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-                  <Input
-                    id="auth-username"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder="3-24 位字母、数字或下划线"
-                    autoComplete="username"
-                    className="h-10 rounded-xl pl-9 text-sm"
-                  />
+                <div className="mt-5 grid grid-cols-2 gap-1 rounded-xl bg-muted p-1">
+                  {(
+                    [
+                      ['login', '登录'],
+                      ['register', '注册'],
+                    ] as Array<[AuthMode, string]>
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => switchMode(value)}
+                      className={cn(
+                        'h-8 rounded-lg text-sm font-medium transition-all',
+                        mode === value
+                          ? 'bg-card text-foreground shadow-sm'
+                          : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
-              </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="auth-password" className="text-xs">
-                  密码
-                </Label>
-                <div className="relative">
-                  <LockKeyhole className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-                  <Input
-                    id="auth-password"
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="至少 6 位"
-                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                    className="h-10 rounded-xl pl-9 text-sm"
-                  />
-                </div>
-              </div>
-
-              {mode === 'register' && (
-                <div className="space-y-1.5">
-                  <Label htmlFor="auth-confirm" className="text-xs">
-                    确认密码
-                  </Label>
-                  <div className="relative">
-                    <LockKeyhole className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-                    <Input
-                      id="auth-confirm"
-                      type="password"
-                      value={confirm}
-                      onChange={(e) => setConfirm(e.target.value)}
-                      placeholder="再次输入密码"
-                      autoComplete="new-password"
-                      className="h-10 rounded-xl pl-9 text-sm"
-                    />
+                <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="auth-username" className="text-xs">
+                      用户名
+                    </Label>
+                    <div className="relative">
+                      <UserRound className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+                      <Input
+                        id="auth-username"
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                        placeholder="3-24 位字母、数字或下划线"
+                        autoComplete="username"
+                        className="h-10 rounded-xl pl-9 text-sm"
+                      />
+                    </div>
                   </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="auth-password" className="text-xs">
+                      密码
+                    </Label>
+                    <div className="relative">
+                      <LockKeyhole className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+                      <Input
+                        id="auth-password"
+                        type="password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="至少 6 位"
+                        autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                        className="h-10 rounded-xl pl-9 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  {mode === 'register' && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="auth-confirm" className="text-xs">
+                        确认密码
+                      </Label>
+                      <div className="relative">
+                        <LockKeyhole className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+                        <Input
+                          id="auth-confirm"
+                          type="password"
+                          value={confirm}
+                          onChange={(e) => setConfirm(e.target.value)}
+                          placeholder="再次输入密码"
+                          autoComplete="new-password"
+                          className="h-10 rounded-xl pl-9 text-sm"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {error && (
+                    <div className="rounded-xl border border-destructive/25 bg-destructive/8 px-3 py-2 text-xs leading-relaxed text-destructive">
+                      {error}
+                    </div>
+                  )}
+
+                  <Button type="submit" size="lg" disabled={loading} className="h-10 w-full rounded-xl">
+                    {loading && <Loader2 className="size-4 animate-spin" />}
+                    {mode === 'login' ? '登录' : '创建账户'}
+                  </Button>
+                </form>
+              </>
+            ) : (
+              <div className="mt-5 rounded-2xl border border-dashed border-border px-4 py-7 text-center">
+                <div className="mx-auto size-11 rounded-2xl bg-muted flex items-center justify-center">
+                  <Server className="size-5 text-muted-foreground" />
                 </div>
-              )}
-
-              {error && (
-                <div className="rounded-xl border border-destructive/25 bg-destructive/8 px-3 py-2 text-xs leading-relaxed text-destructive">
-                  {error}
-                </div>
-              )}
-
-              <Button type="submit" size="lg" disabled={loading} className="h-10 w-full rounded-xl">
-                {loading && <Loader2 className="size-4 animate-spin" />}
-                {mode === 'login' ? '登录' : '创建账户'}
-              </Button>
-            </form>
-
-            <div className="mt-5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <ShieldCheck className="size-3.5 text-[#007AFF]" />
-              国密 SM2 加密传输 · SM3 口令摘要
-            </div>
+                <div className="mt-3 text-sm font-medium">尚未配置远程后端</div>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                  请先填写后端服务地址，配置成功后才能登录使用。
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="mt-4 bg-[#007AFF] hover:bg-[#0071E3] text-white"
+                  onClick={() => setConnectionOpen(true)}
+                >
+                  <Link2 className="size-3.5" />
+                  配置后端地址
+                </Button>
+              </div>
+            )}
           </div>
         </div>
-
-        <p className="mt-4 text-center text-[11px] font-mono text-muted-foreground/80">
-          {authService.getBaseUrl()}
-        </p>
       </div>
+
+      <ConnectionSettingsDialog open={connectionOpen} onOpenChange={setConnectionOpen} />
     </div>
   );
 };

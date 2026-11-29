@@ -1,6 +1,7 @@
 node_modules/
 build/
 dist/
+desktop/src-tauri/target/
 coverage/
 .DS_Store
 *.log
@@ -8,3 +9,4 @@ coverage/
 !.env.example
 backend/data/
 extension/background.zip
+public/

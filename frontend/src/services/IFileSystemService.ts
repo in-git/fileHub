@@ -30,6 +30,9 @@ export interface IFileSystemService {
   /** Fetch raw/encoded content of a file for preview & editing */
   getFileContent(nodeId: string): Promise<FileContentPayload>;
 
+  /** Resolve a browser-displayable URL (http/data) for image & video previews */
+  getPreviewUrl(nodeId: string): Promise<string>;
+
   /** Persist edited file content (UTF-8 text or Data URL image/binary) */
   saveFileContent(
     nodeId: string,

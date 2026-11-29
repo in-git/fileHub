@@ -145,6 +145,71 @@ function seedUserSpace(userId: string) {
   SEED_FOLDERS.forEach((name) => insert.run(crypto.randomUUID(), userId, name, now, now));
 }
 
+const DEFAULT_USERNAME = 'local_user';
+
+/**
+ * 无登录模式使用的默认用户：首次访问时自动创建并初始化存储目录。
+ */
+export function ensureDefaultUser(): UserRow {
+  const existing = findUserByName(DEFAULT_USERNAME);
+  if (existing) return existing;
+
+  const salt = crypto.randomBytes(16).toString('hex');
+  const row: UserRow = {
+    id: crypto.randomUUID(),
+    username: DEFAULT_USERNAME,
+    display_name: '本地用户',
+    password_hash: hashPassword(crypto.randomBytes(16).toString('hex'), salt),
+    password_salt: salt,
+    created_at: new Date().toISOString(),
+  };
+  db.prepare(
+    `INSERT INTO users (id, username, display_name, password_hash, password_salt, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(row.id, row.username, row.display_name, row.password_hash, row.password_salt, row.created_at);
+
+  seedUserSpace(row.id);
+  return row;
+}
+
+/**
+ * 读取请求中的登录 Token。
+ * 部分网关会注入或覆盖 Authorization 头，因此额外支持 X-Auth-Token 与 ?token= 两种方式。
+ */
+function readToken(req: Request): string {
+  const direct = (req.header('x-auth-token') || '').trim();
+  if (direct) return direct;
+  const queryToken = typeof req.query?.token === 'string' ? req.query.token.trim() : '';
+  if (queryToken) return queryToken;
+  const header = req.headers.authorization || '';
+  return header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+}
+
+/**
+ * 优先使用 Bearer Token 对应的用户；未登录时回退到默认用户。
+ */
+export function requireOwner(req: Request, res: Response, next: NextFunction) {
+  const token = readToken(req);
+  if (token) {
+    try {
+      const payload = jwt.verify(token, getJwtSecret()) as jwt.JwtPayload;
+      const user = db.prepare('SELECT * FROM users WHERE id = ?').get(String(payload.sub)) as
+        | UserRow
+        | undefined;
+      if (user) {
+        res.locals.user = user;
+        next();
+        return;
+      }
+    } catch {
+      // token 无效时继续使用默认用户
+    }
+  }
+
+  res.locals.user = ensureDefaultUser();
+  next();
+}
+
 export const authRouter = Router();
 
 authRouter.get('/handshake', (_req, res) => {
@@ -212,8 +277,7 @@ authRouter.post('/login', (req, res) => {
 export interface AuthedUser extends UserRow {}
 
 export function requireAuth(req: Request, res: Response, next: NextFunction) {
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  const token = readToken(req);
   if (!token) {
     fail(res, 401, '未登录，请先完成登录');
     return;

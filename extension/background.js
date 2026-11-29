@@ -34,8 +34,8 @@ function ensureContextMenu() {
   chrome.contextMenus.create(
     {
       id: UPLOAD_IMAGE_MENU_ID,
-      title: '上传图片到 FileHub 文件空间',
-      contexts: ['image'],
+      title: '上传到云盘',
+      contexts: ['all'],
     },
     () => void chrome.runtime.lastError
   );
@@ -63,10 +63,8 @@ chrome.action.onClicked.addListener(async (tab) => {
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== UPLOAD_IMAGE_MENU_ID || !tab || !tab.id) return;
-  const src = info.srcUrl;
-  if (!src) return;
 
-  const message = { type: 'filehub:open-drop', src };
+  const message = { type: 'filehub:open-drop', src: info.srcUrl || '' };
   try {
     await chrome.tabs.sendMessage(tab.id, message);
   } catch {

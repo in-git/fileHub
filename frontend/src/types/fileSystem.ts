@@ -1,6 +1,6 @@
 export type NodeKind = 'folder' | 'file';
 
-export type ViewMode = 'grid' | 'list' | 'column';
+export type ViewMode = 'grid' | 'list' | 'media';
 
 export type SortField = 'name' | 'updatedAt' | 'size' | 'kind';
 
@@ -75,6 +75,8 @@ export type SpecialFolderId =
 export interface BackendConfig {
   adapterMode: 'local' | 'rest';
   baseUrl: string;
+  /** 网关访问码，非空时会以 ?sharecode=... 附加到每个请求 */
+  sharecode: string;
   authToken: string;
   timeoutMs: number;
 }

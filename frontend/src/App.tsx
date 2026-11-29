@@ -19,7 +19,9 @@ export default function App() {
   React.useEffect(() => {
     if (!session) return;
     authService.syncRegistry();
-    authService.verify().catch(() => authService.logout());
+    authService.verify().catch((error: { status?: number }) => {
+      if (error?.status === 401) authService.logout();
+    });
   }, [session]);
 
   return (
