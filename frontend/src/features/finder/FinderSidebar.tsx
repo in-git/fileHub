@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  ChevronRight,
   Clock,
   Code2,
   FileText,
@@ -8,11 +9,12 @@ import {
   FolderPlus,
   HardDrive,
   Image as ImageIcon,
+  LogOut,
   Monitor,
   Music,
-  ServerCog,
   Star,
   Trash2,
+  UserRound,
 } from 'lucide-react';
 import { cn } from 'cn';
 import {
@@ -23,7 +25,9 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import type { FileManagerController } from '@/src/hooks/useFileManager';
-import { serviceRegistry } from '@/src/services/serviceRegistry';
+import { PersonalCenterDialog } from '@/src/features/auth/PersonalCenterDialog';
+import { authService } from '@/src/services/authService';
+import type { FileNode } from '@/src/types/fileSystem';
 import { formatBytes } from '@/src/utils/formatters';
 
 interface FinderSidebarProps {
@@ -39,12 +43,49 @@ const FOLDER_ICON_MAP: Record<string, React.ReactNode> = {
 };
 
 export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm }) => {
-  const rootFolders = React.useMemo(
-    () => fm.folderTree.filter((f) => f.parentId === null),
-    [fm.folderTree]
-  );
+  const [expandedFolders, setExpandedFolders] = React.useState<Set<string>>(new Set());
 
-  const backendConfig = serviceRegistry.getConfig();
+  const foldersByParent = React.useMemo(() => {
+    const map = new Map<string | null, FileNode[]>();
+    fm.folderTree.forEach((folder) => {
+      const list = map.get(folder.parentId) ?? [];
+      list.push(folder);
+      map.set(folder.parentId, list);
+    });
+    return map;
+  }, [fm.folderTree]);
+
+  React.useEffect(() => {
+    let cursor = fm.currentLocation.special ? null : fm.currentLocation.parentId;
+    const chain: string[] = [];
+    let guard = 0;
+    while (cursor && guard < 64) {
+      chain.push(cursor);
+      const node = fm.folderTree.find((folder) => folder.id === cursor);
+      cursor = node?.parentId ?? null;
+      guard++;
+    }
+    if (chain.length === 0) return;
+    setExpandedFolders((prev) => {
+      if (chain.every((id) => prev.has(id))) return prev;
+      const next = new Set(prev);
+      chain.forEach((id) => next.add(id));
+      return next;
+    });
+  }, [fm.currentLocation.parentId, fm.currentLocation.special, fm.folderTree]);
+
+  const toggleFolder = (id: string) =>
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const session = authService.getSession();
+  const [personalOpen, setPersonalOpen] = React.useState(false);
+  const [, forceUpdate] = React.useReducer((x) => x + 1, 0);
+  React.useEffect(() => authService.subscribe(forceUpdate), []);
   const usagePct = Math.min(
     100,
     Math.round((fm.quota.usedBytes / Math.max(1, fm.quota.totalBytes)) * 1000) / 10
@@ -61,6 +102,86 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm }) => {
     );
   };
 
+  const renderFolderTree = (parentId: string | null, depth = 0): React.ReactNode =>
+    (foldersByParent.get(parentId) ?? []).map((folder) => {
+      const children = foldersByParent.get(folder.id) ?? [];
+      const expanded = expandedFolders.has(folder.id);
+      const active = isNavActive({ parentId: folder.id });
+
+      return (
+        <div key={folder.id}>
+          <div className="flex items-center gap-0.5" style={{ paddingLeft: depth * 12 }}>
+            <button
+              type="button"
+              onClick={() => toggleFolder(folder.id)}
+              className={cn(
+                'size-4 shrink-0 flex items-center justify-center rounded text-muted-foreground',
+                children.length === 0 && 'invisible'
+              )}
+            >
+              <ChevronRight
+                className={cn('size-3 transition-transform', expanded && 'rotate-90')}
+              />
+            </button>
+            <ContextMenu>
+              <ContextMenuTrigger className="block flex-1 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (children.length > 0) {
+                      setExpandedFolders((prev) => new Set(prev).add(folder.id));
+                    }
+                    fm.navigateTo({ parentId: folder.id });
+                  }}
+                  className={cn(
+                    'w-full flex items-center gap-2 px-2 py-1 rounded-lg text-[13px] transition-colors',
+                    active
+                      ? 'bg-sidebar-accent text-foreground font-medium'
+                      : 'text-sidebar-foreground/85 hover:bg-sidebar-accent/70'
+                  )}
+                >
+                  <span className="shrink-0">
+                    {FOLDER_ICON_MAP[folder.id] || <Folder className="size-4 text-[#007AFF]" />}
+                  </span>
+                  <span className="truncate">{folder.name}</span>
+                </button>
+              </ContextMenuTrigger>
+              <ContextMenuContent className="w-48 rounded-xl">
+                <ContextMenuItem onClick={() => fm.navigateTo({ parentId: folder.id })}>
+                  <FolderOpen className="size-4" />
+                  打开目录
+                </ContextMenuItem>
+                <ContextMenuItem
+                  onClick={() =>
+                    fm.setDialogs((d) => ({
+                      ...d,
+                      newFolderOpen: true,
+                      newFolderParentId: folder.id,
+                    }))
+                  }
+                >
+                  <FolderPlus className="size-4" />
+                  新建子文件夹
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+                <ContextMenuItem
+                  onClick={() => fm.setDialogs((d) => ({ ...d, renameNode: folder }))}
+                >
+                  重命名
+                </ContextMenuItem>
+                <ContextMenuItem
+                  onClick={() => fm.setDialogs((d) => ({ ...d, infoNode: folder }))}
+                >
+                  显示简介
+                </ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
+          </div>
+          {expanded && children.length > 0 && renderFolderTree(folder.id, depth + 1)}
+        </div>
+      );
+    });
+
   return (
     <aside className="w-60 shrink-0 flex flex-col border-r border-sidebar-border bg-sidebar/95 backdrop-blur-2xl select-none">
       {/* macOS Traffic Light Chrome + Workspace Identity */}
@@ -76,10 +197,10 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm }) => {
       </div>
 
       <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5">
-        {/* Favorites */}
+        {/* Filters */}
         <div>
           <div className="px-2.5 mb-1.5 text-[11px] font-semibold text-muted-foreground">
-            个人收藏
+            文件筛选
           </div>
           <nav className="space-y-0.5">
             <button
@@ -98,6 +219,28 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm }) => {
 
             <button
               type="button"
+              onClick={() => fm.navigateTo({ parentId: null, special: 'starred' })}
+              className={cn(
+                'w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] transition-colors',
+                isNavActive({ special: 'starred' })
+                  ? 'bg-sidebar-accent text-foreground font-medium'
+                  : 'text-sidebar-foreground/85 hover:bg-sidebar-accent/70'
+              )}
+            >
+              <Star className="size-4 text-[#FF9500] shrink-0" />
+              <span className="truncate">星标收藏</span>
+            </button>
+          </nav>
+        </div>
+
+        {/* My Files */}
+        <div>
+          <div className="px-2.5 mb-1.5 text-[11px] font-semibold text-muted-foreground">
+            我的文件
+          </div>
+          <nav className="space-y-0.5">
+            <button
+              type="button"
               onClick={() => fm.navigateTo({ parentId: null })}
               className={cn(
                 'w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] transition-colors',
@@ -110,70 +253,7 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm }) => {
               <span className="truncate">全部文件</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => fm.navigateTo({ parentId: null, special: 'starred' })}
-              className={cn(
-                'w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] transition-colors',
-                isNavActive({ special: 'starred' })
-                  ? 'bg-sidebar-accent text-foreground font-medium'
-                  : 'text-sidebar-foreground/85 hover:bg-sidebar-accent/70'
-              )}
-            >
-              <Star className="size-4 text-[#FF9500] shrink-0" />
-              <span className="truncate">星标收藏</span>
-            </button>
-
-            {rootFolders.map((folder) => (
-              <ContextMenu key={folder.id}>
-                <ContextMenuTrigger className="block w-full">
-                  <button
-                    type="button"
-                    onClick={() => fm.navigateTo({ parentId: folder.id })}
-                    className={cn(
-                      'w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] transition-colors',
-                      isNavActive({ parentId: folder.id })
-                        ? 'bg-sidebar-accent text-foreground font-medium'
-                        : 'text-sidebar-foreground/85 hover:bg-sidebar-accent/70'
-                    )}
-                  >
-                    <span className="shrink-0">
-                      {FOLDER_ICON_MAP[folder.id] || <Folder className="size-4 text-[#007AFF]" />}
-                    </span>
-                    <span className="truncate">{folder.name}</span>
-                  </button>
-                </ContextMenuTrigger>
-                <ContextMenuContent className="w-48 rounded-xl">
-                  <ContextMenuItem onClick={() => fm.navigateTo({ parentId: folder.id })}>
-                    <FolderOpen className="size-4" />
-                    打开目录
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    onClick={() =>
-                      fm.setDialogs((d) => ({
-                        ...d,
-                        newFolderOpen: true,
-                        newFolderParentId: folder.id,
-                      }))
-                    }
-                  >
-                    <FolderPlus className="size-4" />
-                    新建子文件夹
-                  </ContextMenuItem>
-                  <ContextMenuSeparator />
-                  <ContextMenuItem
-                    onClick={() => fm.setDialogs((d) => ({ ...d, renameNode: folder }))}
-                  >
-                    重命名
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    onClick={() => fm.setDialogs((d) => ({ ...d, infoNode: folder }))}
-                  >
-                    显示简介
-                  </ContextMenuItem>
-                </ContextMenuContent>
-              </ContextMenu>
-            ))}
+            {renderFolderTree(null)}
           </nav>
         </div>
 
@@ -227,7 +307,11 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm }) => {
 
       {/* Storage Quota & Backend Adapter Entry */}
       <div className="p-3 border-t border-sidebar-border space-y-3">
-        <div className="px-1 space-y-1.5">
+        <button
+          type="button"
+          onClick={() => fm.setDialogs((d) => ({ ...d, storageOpen: true }))}
+          className="w-full text-left px-1.5 py-1.5 rounded-lg hover:bg-sidebar-accent/60 transition-colors space-y-1.5"
+        >
           <div className="flex items-center justify-between text-[11px] text-muted-foreground">
             <span>存储空间</span>
             <span className="font-mono tabular-nums">{usagePct}%</span>
@@ -241,22 +325,34 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm }) => {
           <div className="text-[11px] text-muted-foreground font-mono tabular-nums">
             已用 {formatBytes(fm.quota.usedBytes)} / {formatBytes(fm.quota.totalBytes)}
           </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => fm.setDialogs((d) => ({ ...d, backendSettingsOpen: true }))}
-          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-border bg-background/80 hover:bg-background text-xs transition-colors"
-        >
-          <span className="flex items-center gap-2 text-foreground font-medium truncate">
-            <ServerCog className="size-3.5 text-[#007AFF] shrink-0" />
-            <span className="truncate">后端接口配置</span>
-          </span>
-          <span className="text-[11px] font-mono text-muted-foreground shrink-0">
-            {backendConfig.adapterMode === 'rest' ? 'REST' : '沙箱'}
-          </span>
         </button>
+
+        <div className="flex items-center justify-between gap-2 px-1.5">
+          <button
+            type="button"
+            title="个人中心"
+            onClick={() => setPersonalOpen(true)}
+            className="flex-1 min-w-0 flex items-center gap-2 px-1 py-0.5 -mx-1 rounded-lg hover:bg-sidebar-accent/70 transition-colors text-left"
+          >
+            <div className="size-6 rounded-full bg-[#007AFF]/12 flex items-center justify-center shrink-0">
+              <UserRound className="size-3.5 text-[#007AFF]" />
+            </div>
+            <span className="truncate text-[11px] text-foreground/80">
+              {session?.user.displayName ?? '未登录'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => authService.logout()}
+            className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-destructive transition-colors shrink-0"
+          >
+            <LogOut className="size-3.5" />
+            退出
+          </button>
+        </div>
       </div>
+
+      <PersonalCenterDialog open={personalOpen} onOpenChange={setPersonalOpen} />
     </aside>
   );
 };

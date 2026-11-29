@@ -18,7 +18,6 @@ export function useKeyboardShortcuts(fm: FileManagerController) {
         fm.dialogs.renameNode !== null ||
         fm.dialogs.transferModal !== null ||
         fm.dialogs.infoNode !== null ||
-        fm.dialogs.backendSettingsOpen ||
         fm.dialogs.confirmEmptyTrash ||
         fm.dialogs.confirmPermanentDelete !== null;
 

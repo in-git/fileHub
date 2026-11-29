@@ -84,7 +84,7 @@ interface Credentials {
   password: string;
 }
 
-function decryptCredentials(payload: unknown): Credentials {
+function decryptSm2Payload(payload: unknown): Record<string, unknown> {
   if (typeof payload !== 'string' || !payload) {
     throw new Error('缺少加密凭据');
   }
@@ -96,9 +96,9 @@ function decryptCredentials(payload: unknown): Credentials {
     throw new Error('凭据解密失败，请刷新页面重试');
   }
 
-  let parsed: { username?: string; password?: string; nonce?: string };
+  let parsed: Record<string, unknown>;
   try {
-    parsed = JSON.parse(plain);
+    parsed = JSON.parse(plain) as Record<string, unknown>;
   } catch {
     throw new Error('凭据格式不正确');
   }
@@ -109,6 +109,12 @@ function decryptCredentials(payload: unknown): Credentials {
     throw new Error('请求已过期，请刷新页面重试');
   }
   nonces.delete(nonce);
+
+  return parsed;
+}
+
+function decryptCredentials(payload: unknown): Credentials {
+  const parsed = decryptSm2Payload(payload);
 
   const username = String(parsed.username || '').trim();
   const password = String(parsed.password || '');
@@ -229,4 +235,49 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
 authRouter.get('/me', requireAuth, (_req, res) => {
   const user = res.locals.user as UserRow;
   ok(res, { user: publicUser(user) });
+});
+
+authRouter.patch('/profile', requireAuth, (req, res) => {
+  const user = res.locals.user as UserRow;
+  const displayName = typeof req.body?.displayName === 'string' ? req.body.displayName.trim() : '';
+  if (displayName.length < 1 || displayName.length > 24) {
+    fail(res, 400, '昵称长度需为 1-24 个字符');
+    return;
+  }
+
+  db.prepare('UPDATE users SET display_name = ? WHERE id = ?').run(displayName, user.id);
+  ok(res, { user: publicUser({ ...user, display_name: displayName }) });
+});
+
+authRouter.post('/password', requireAuth, (req, res) => {
+  const user = res.locals.user as UserRow;
+
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = decryptSm2Payload(req.body?.payload);
+  } catch (err) {
+    fail(res, 400, err instanceof Error ? err.message : '修改密码请求无效');
+    return;
+  }
+
+  const oldPassword = String(parsed.oldPassword || '');
+  const newPassword = String(parsed.newPassword || '');
+
+  if (!verifyPassword(oldPassword, user)) {
+    fail(res, 400, '当前密码不正确');
+    return;
+  }
+  if (newPassword.length < 6 || newPassword.length > 64) {
+    fail(res, 400, '新密码长度需为 6-64 位');
+    return;
+  }
+
+  const salt = crypto.randomBytes(16).toString('hex');
+  db.prepare('UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?').run(
+    hashPassword(newPassword, salt),
+    salt,
+    user.id
+  );
+
+  ok(res, { success: true });
 });

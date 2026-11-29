@@ -43,12 +43,12 @@ export const FinderGridView: React.FC<FinderGridViewProps> = ({ fm }) => {
     }
   };
 
-  const colWidth = Math.max(104, fm.iconScale + 34);
+  const colWidth = Math.max(96, fm.iconScale + 24);
   const glyphSize = fm.iconScale >= 104 ? 'xl' : 'lg';
 
   return (
     <div
-      className="p-5 grid gap-3 content-start"
+      className="p-4 grid gap-2 content-start"
       style={{
         gridTemplateColumns: `repeat(auto-fill, minmax(${colWidth}px, 1fr))`,
       }}
@@ -67,6 +67,7 @@ export const FinderGridView: React.FC<FinderGridViewProps> = ({ fm }) => {
             <div
               role="button"
               tabIndex={0}
+              data-node-id={node.id}
               draggable={!node.isTrashed}
               onDragStart={(e) => handleDragStart(e, node)}
               onDragOver={(e) => {
@@ -95,11 +96,11 @@ export const FinderGridView: React.FC<FinderGridViewProps> = ({ fm }) => {
                 fm.openNode(node);
               }}
               className={cn(
-                'group relative flex flex-col items-center p-2.5 rounded-xl transition-all duration-150 select-none cursor-default outline-none focus-visible:ring-2 focus-visible:ring-[#007AFF]',
+                'group relative flex flex-col items-center px-2 pt-2 pb-1.5 rounded-xl transition-colors duration-150 select-none cursor-default outline-none focus-visible:ring-2 focus-visible:ring-[#007AFF]/60',
                 selected
-                  ? 'bg-[#007AFF]/12 dark:bg-[#0A84FF]/22 ring-1 ring-[#007AFF]/40'
-                  : 'hover:bg-muted/70',
-                isDropTarget && 'ring-2 ring-[#007AFF] bg-[#007AFF]/15 scale-[1.02]',
+                  ? 'bg-[#007AFF]/12 dark:bg-[#0A84FF]/22'
+                  : 'hover:bg-muted/60',
+                isDropTarget && 'ring-2 ring-[#007AFF] bg-[#007AFF]/12 scale-[1.02]',
                 isCut && 'opacity-50'
               )}
             >
@@ -108,10 +109,10 @@ export const FinderGridView: React.FC<FinderGridViewProps> = ({ fm }) => {
               )}
 
               <div
-                className="flex items-center justify-center mb-2 transition-transform duration-150 group-hover:scale-[1.03]"
+                className="flex items-center justify-center mb-1 transition-transform duration-150 group-hover:scale-[1.03]"
                 style={{
                   width: `${fm.iconScale}px`,
-                  height: `${Math.round(fm.iconScale * 0.88)}px`,
+                  height: `${Math.round(fm.iconScale * 0.76)}px`,
                 }}
               >
                 <FileGlyph
@@ -127,16 +128,16 @@ export const FinderGridView: React.FC<FinderGridViewProps> = ({ fm }) => {
               <div className="w-full text-center px-1">
                 <div
                   className={cn(
-                    'text-[12.5px] leading-snug font-medium line-clamp-2 break-all rounded px-1 py-0.5',
+                    'text-[12px] leading-tight font-medium line-clamp-2 break-all rounded px-0.5',
                     selected
-                      ? 'bg-[#007AFF] text-white'
+                      ? 'text-[#007AFF] dark:text-[#64B5FF] font-semibold'
                       : 'text-foreground'
                   )}
                 >
                   {node.name}
                 </div>
 
-                <div className="mt-1 flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground font-mono tabular-nums">
+                <div className="mt-0.5 flex items-center justify-center gap-1.5 text-[10px] text-muted-foreground font-mono tabular-nums">
                   <span>{node.kind === 'folder' ? '文件夹' : formatBytes(node.size)}</span>
                 </div>
               </div>

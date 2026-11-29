@@ -27,7 +27,7 @@ export interface DialogState {
   infoNode: FileNode | null;
   previewNode: FileNode | null;
   previewInitialTab?: 'preview' | 'edit' | 'split';
-  backendSettingsOpen: boolean;
+  storageOpen: boolean;
   confirmEmptyTrash: boolean;
   confirmPermanentDelete: FileNode[] | null;
 }
@@ -72,7 +72,7 @@ export function useFileManager() {
     transferModal: null,
     infoNode: null,
     previewNode: null,
-    backendSettingsOpen: false,
+    storageOpen: false,
     confirmEmptyTrash: false,
     confirmPermanentDelete: null,
   });
@@ -83,6 +83,17 @@ export function useFileManager() {
   }, []);
 
   const service = serviceRegistry.getActiveService();
+
+  React.useEffect(() => {
+    const syncQuota = () => {
+      service
+        .getStorageQuota()
+        .then(setQuota)
+        .catch(() => {});
+    };
+    window.addEventListener('focus', syncQuota);
+    return () => window.removeEventListener('focus', syncQuota);
+  }, [service]);
 
   const refresh = React.useCallback(async () => {
     setLoading(true);
@@ -189,6 +200,11 @@ export function useFileManager() {
   const clearSelection = React.useCallback(() => {
     setSelectedIds([]);
     setLastSelectedId(null);
+  }, []);
+
+  const setSelection = React.useCallback((ids: string[]) => {
+    setSelectedIds(ids);
+    setLastSelectedId(ids.length > 0 ? ids[ids.length - 1] : null);
   }, []);
 
   const openNode = React.useCallback(
@@ -477,6 +493,7 @@ export function useFileManager() {
     navigateTo,
     refresh,
     selectItem,
+    setSelection,
     ensureSelectedForContext,
     selectAll,
     clearSelection,

@@ -105,6 +105,35 @@ class AuthService {
     });
   }
 
+  async updateDisplayName(displayName: string): Promise<AuthUser> {
+    if (!this.session) throw new Error('未登录');
+    const data = await this.request<{ user: AuthUser }>('/api/v1/auth/profile', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${this.session.token}`,
+      },
+      body: JSON.stringify({ displayName }),
+    });
+    this.apply({ ...this.session, user: data.user });
+    return data.user;
+  }
+
+  async changePassword(oldPassword: string, newPassword: string): Promise<void> {
+    if (!this.session) throw new Error('未登录');
+    const handshake = await this.request<Handshake>('/api/v1/auth/handshake');
+    const plain = JSON.stringify({ oldPassword, newPassword, nonce: handshake.nonce });
+    const payload = smCrypto.sm2.doEncrypt(plain, handshake.publicKey, 1);
+    await this.request('/api/v1/auth/password', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${this.session.token}`,
+      },
+      body: JSON.stringify({ payload }),
+    });
+  }
+
   syncRegistry() {
     if (!this.session) return;
     serviceRegistry.updateConfig({

@@ -88,9 +88,9 @@ export const FinderColumnView: React.FC<FinderColumnViewProps> = ({ fm }) => {
                       onClick={() => handleSelectColumnNode(colIdx, node)}
                       onDoubleClick={() => fm.openNode(node)}
                       className={cn(
-                        'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[13px] text-left transition-colors',
+                        'w-full flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg text-[13px] text-left transition-colors',
                         isSelected
-                          ? 'bg-[#007AFF] text-white font-medium'
+                          ? 'bg-[#007AFF]/12 dark:bg-[#0A84FF]/22 text-[#007AFF] dark:text-[#64B5FF] font-semibold hover:bg-[#007AFF]/15'
                           : 'text-foreground hover:bg-muted/70'
                       )}
                     >
@@ -108,7 +108,7 @@ export const FinderColumnView: React.FC<FinderColumnViewProps> = ({ fm }) => {
                           <ChevronRight
                             className={cn(
                               'size-3.5',
-                              isSelected ? 'text-white/80' : 'text-muted-foreground'
+                              isSelected ? 'text-[#007AFF] dark:text-[#64B5FF]' : 'text-muted-foreground'
                             )}
                           />
                         </span>

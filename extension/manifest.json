@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "FileHub 文件空间",
+  "version": "1.0.7",
+  "description": "点击图标在当前页面以模态窗口打开 FileHub 文件工作台，拖拽图片可直接上传。",
+  "action": {
+    "default_title": "打开 FileHub"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "permissions": ["scripting", "activeTab", "contextMenus"],
+  "host_permissions": ["http://localhost:8080/*", "<all_urls>"],
+  "web_accessible_resources": [
+    {
+      "resources": ["index.html", "drop.html", "assets/*", "src/assets/*"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}

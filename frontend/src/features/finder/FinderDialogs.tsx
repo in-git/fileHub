@@ -3,10 +3,7 @@ import {
   Check,
   Folder,
   HardDrive,
-  LogOut,
-  ServerCog,
   Trash2,
-  UserRound,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -21,7 +18,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Select,
   SelectContent,
@@ -32,9 +28,7 @@ import {
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { FileGlyph } from '@/components/common/FileGlyph';
 import type { FileManagerController } from '@/src/hooks/useFileManager';
-import { BACKEND_API_SPEC } from '@/src/services/IFileSystemService';
 import { serviceRegistry } from '@/src/services/serviceRegistry';
-import { authService } from '@/src/services/authService';
 import { formatBytes, formatFinderDate, getHumanKindLabel } from '@/src/utils/formatters';
 import { cn } from 'cn';
 
@@ -112,43 +106,11 @@ export const FinderDialogs: React.FC<FinderDialogsProps> = ({ fm }) => {
     if (fm.dialogs.infoNode) setNotesDraft(fm.dialogs.infoNode.notes || '');
   }, [fm.dialogs.infoNode]);
 
-  // Backend config state
-  const [backendTick, forceBackendTick] = React.useReducer((x) => x + 1, 0);
-  React.useEffect(() => serviceRegistry.subscribe(() => forceBackendTick()), []);
-  const currentConfig = serviceRegistry.getConfig();
-  const [adapterMode, setAdapterMode] = React.useState<'local' | 'rest'>(currentConfig.adapterMode);
-  const [baseUrl, setBaseUrl] = React.useState(currentConfig.baseUrl);
-  const [authToken, setAuthToken] = React.useState(currentConfig.authToken);
-  const session = authService.getSession();
-  const logs = React.useMemo(() => serviceRegistry.getLogs(), [backendTick]);
-
-  React.useEffect(() => {
-    if (fm.dialogs.backendSettingsOpen) {
-      const cfg = serviceRegistry.getConfig();
-      setAdapterMode(cfg.adapterMode);
-      setBaseUrl(cfg.baseUrl);
-      setAuthToken(cfg.authToken);
-    }
-  }, [fm.dialogs.backendSettingsOpen]);
-
-  const handleSaveBackendConfig = () => {
-    serviceRegistry.updateConfig({
-      adapterMode,
-      baseUrl: baseUrl.trim() || 'http://localhost:8080',
-      authToken: authToken.trim(),
-    });
-    toast.success(
-      adapterMode === 'rest' ? '已切换至 REST 后端接口模式' : '已切换至本地持久化沙箱模式'
-    );
-    fm.setDialogs((d) => ({ ...d, backendSettingsOpen: false }));
-    fm.refresh();
-  };
-
-  const handleLogout = () => {
-    fm.setDialogs((d) => ({ ...d, backendSettingsOpen: false }));
-    authService.logout();
-    toast.success('已退出登录');
-  };
+  const quotaFreeBytes = Math.max(0, fm.quota.totalBytes - fm.quota.usedBytes);
+  const quotaUsedPct = Math.min(
+    100,
+    (fm.quota.usedBytes / Math.max(1, fm.quota.totalBytes)) * 100
+  );
 
   return (
     <>
@@ -499,204 +461,108 @@ export const FinderDialogs: React.FC<FinderDialogsProps> = ({ fm }) => {
         </DialogContent>
       </Dialog>
 
-      {/* 6. Backend API Integration & Endpoint Contract Modal */}
+      {/* 7. Storage Usage */}
       <Dialog
-        open={fm.dialogs.backendSettingsOpen}
-        onOpenChange={(open) =>
-          fm.setDialogs((d) => ({ ...d, backendSettingsOpen: open }))
-        }
+        open={fm.dialogs.storageOpen}
+        onOpenChange={(open) => fm.setDialogs((d) => ({ ...d, storageOpen: open }))}
       >
-        <DialogContent className="sm:max-w-2xl rounded-2xl">
+        <DialogContent className="sm:max-w-sm rounded-2xl">
           <DialogHeader>
             <DialogTitle className="font-heading text-base flex items-center gap-2">
-              <ServerCog className="size-4 text-[#007AFF]" />
-              后端服务对接配置与接口规范
+              <HardDrive className="size-4 text-[#007AFF]" />
+              存储空间
             </DialogTitle>
             <DialogDescription>
-              通过统一接口 IFileSystemService 切换本地持久化沙箱或真实 REST API 服务。
+              当前账号在后端的存储占用与文件统计，数据来自存储配额接口。
             </DialogDescription>
           </DialogHeader>
 
-          <Tabs defaultValue="config" className="w-full">
-            <TabsList className="grid w-full grid-cols-3">
-              <TabsTrigger value="config">连接配置</TabsTrigger>
-              <TabsTrigger value="spec">REST 接口契约 ({BACKEND_API_SPEC.length})</TabsTrigger>
-              <TabsTrigger value="logs">调用日志 ({logs.length})</TabsTrigger>
-            </TabsList>
-
-            <TabsContent value="config" className="space-y-4 pt-3">
-              {session && (
-                <div className="flex items-center justify-between rounded-xl border border-border bg-muted/40 px-3 py-2.5">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="size-8 shrink-0 rounded-full bg-[#007AFF]/12 flex items-center justify-center">
-                      <UserRound className="size-4 text-[#007AFF]" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-foreground truncate">
-                        {session.user.displayName}
-                      </div>
-                      <div className="text-[11px] text-muted-foreground truncate">
-                        国密通道已登录 · {session.user.username}
-                      </div>
-                    </div>
-                  </div>
-                  <Button type="button" variant="outline" size="xs" onClick={handleLogout}>
-                    <LogOut className="size-3.5" />
-                    退出登录
-                  </Button>
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => setAdapterMode('local')}
-                  className={cn(
-                    'p-3.5 rounded-xl border text-left transition-colors',
-                    adapterMode === 'local'
-                      ? 'border-[#007AFF] bg-[#007AFF]/8'
-                      : 'border-border hover:bg-muted/50'
-                  )}
-                >
-                  <div className="text-xs font-semibold text-foreground">
-                    LocalFileSystemService（本地沙箱）
-                  </div>
-                  <div className="mt-1 text-[11px] text-muted-foreground">
-                    基于浏览器 localStorage 完整运行所有文件增删改查、预览编辑与上传下载。
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAdapterMode('rest')}
-                  className={cn(
-                    'p-3.5 rounded-xl border text-left transition-colors',
-                    adapterMode === 'rest'
-                      ? 'border-[#007AFF] bg-[#007AFF]/8'
-                      : 'border-border hover:bg-muted/50'
-                  )}
-                >
-                  <div className="text-xs font-semibold text-foreground">
-                    RestFileSystemService（真实后端）
-                  </div>
-                  <div className="mt-1 text-[11px] text-muted-foreground">
-                    通过 HttpClient 发起标准 REST 请求与 Multipart 分片上传。
-                  </div>
-                </button>
-              </div>
-
-              <div className="space-y-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="api-base-url" className="text-xs">
-                    后端服务 Base URL（也可通过环境变量 VITE_API_BASE_URL 预设）
-                  </Label>
-                  <Input
-                    id="api-base-url"
-                    value={baseUrl}
-                    onChange={(e) => setBaseUrl(e.target.value)}
-                    placeholder="http://localhost:8080"
-                    className="font-mono text-xs"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="api-auth-token" className="text-xs">
-                    Bearer Token（可选，将自动注入 Authorization 请求头）
-                  </Label>
-                  <Input
-                    id="api-auth-token"
-                    type="password"
-                    value={authToken}
-                    onChange={(e) => setAuthToken(e.target.value)}
-                    placeholder="eyJhbGciOiJIUzI1NiIs..."
-                    className="font-mono text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between pt-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => {
-                    serviceRegistry.localService.resetToDefaultSeed();
-                    toast.success('已重置本地示例文件系统');
-                    fm.refresh();
-                  }}
-                >
-                  重置本地示例数据
-                </Button>
-                <div className="flex gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      fm.setDialogs((d) => ({ ...d, backendSettingsOpen: false }))
-                    }
-                  >
-                    取消
-                  </Button>
-                  <Button type="button" size="sm" onClick={handleSaveBackendConfig}>
-                    应用配置
-                  </Button>
-                </div>
-              </div>
-            </TabsContent>
-
-            <TabsContent value="spec" className="pt-3">
-              <div className="max-h-72 overflow-y-auto rounded-xl border border-border divide-y divide-border text-xs">
-                {BACKEND_API_SPEC.map((ep, idx) => (
-                  <div key={idx} className="flex items-center gap-3 px-3 py-2">
-                    <span className="w-14 font-mono font-semibold text-[#007AFF] shrink-0">
-                      {ep.method}
-                    </span>
-                    <span className="font-mono text-foreground truncate flex-1">{ep.path}</span>
-                    <span className="text-muted-foreground shrink-0">{ep.description}</span>
-                  </div>
-                ))}
-              </div>
-            </TabsContent>
-
-            <TabsContent value="logs" className="pt-3 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-muted-foreground">
-                  最近接口调度轨迹（适配器：
-                  {currentConfig.adapterMode === 'rest' ? 'REST' : 'Local'}）
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-muted-foreground">已使用</span>
+                <span className="font-mono tabular-nums text-foreground">
+                  {quotaUsedPct.toFixed(1)}%
                 </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => serviceRegistry.clearLogs()}
-                >
-                  <Trash2 className="size-3.5 mr-1" />
-                  清空日志
-                </Button>
               </div>
-              <div className="max-h-64 overflow-y-auto rounded-xl border border-border divide-y divide-border text-[11px] font-mono">
-                {logs.length === 0 ? (
-                  <div className="p-6 text-center text-muted-foreground font-sans">
-                    暂无接口调用记录
-                  </div>
-                ) : (
-                  logs.map((log) => (
-                    <div key={log.id} className="flex items-center justify-between gap-2 px-3 py-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-semibold text-[#007AFF] w-12 shrink-0">
-                          {log.method}
-                        </span>
-                        <span className="truncate text-foreground">{log.endpoint}</span>
-                      </div>
-                      <div className="flex items-center gap-2 text-muted-foreground tabular-nums shrink-0">
-                        <span>{log.summary}</span>
-                        <span>{log.durationMs}ms</span>
-                      </div>
-                    </div>
-                  ))
-                )}
+              <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#007AFF] transition-all duration-300"
+                  style={{ width: `${Math.max(1, quotaUsedPct)}%` }}
+                />
               </div>
-            </TabsContent>
-          </Tabs>
+              <div className="text-[11px] text-muted-foreground font-mono tabular-nums">
+                {formatBytes(fm.quota.usedBytes)} / {formatBytes(fm.quota.totalBytes)}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-xl border border-border px-3 py-2.5">
+                <div className="text-[11px] text-muted-foreground">可用空间</div>
+                <div className="mt-0.5 text-sm font-semibold font-mono tabular-nums">
+                  {formatBytes(quotaFreeBytes)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-border px-3 py-2.5">
+                <div className="text-[11px] text-muted-foreground">废纸篓占用</div>
+                <div className="mt-0.5 text-sm font-semibold font-mono tabular-nums">
+                  {formatBytes(fm.quota.trashBytes)}
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-border divide-y divide-border text-xs">
+              <div className="flex items-center justify-between px-3 py-2">
+                <span className="text-muted-foreground">文件数量</span>
+                <span className="font-mono tabular-nums">{fm.quota.fileCount}</span>
+              </div>
+              <div className="flex items-center justify-between px-3 py-2">
+                <span className="text-muted-foreground">文件夹数量</span>
+                <span className="font-mono tabular-nums">{fm.quota.folderCount}</span>
+              </div>
+              <div className="flex items-center justify-between px-3 py-2">
+                <span className="text-muted-foreground">当前目录项目</span>
+                <span className="font-mono tabular-nums">{fm.items.length}</span>
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2 sm:justify-between">
+            {fm.quota.trashBytes > 0 ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-destructive hover:text-destructive"
+                onClick={() => fm.setDialogs((d) => ({ ...d, confirmEmptyTrash: true }))}
+              >
+                <Trash2 className="size-3.5" />
+                清空废纸篓
+              </Button>
+            ) : (
+              <span />
+            )}
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  fm.refresh();
+                  toast.success('存储信息已更新');
+                }}
+              >
+                刷新
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => fm.setDialogs((d) => ({ ...d, storageOpen: false }))}
+              >
+                完成
+              </Button>
+            </div>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

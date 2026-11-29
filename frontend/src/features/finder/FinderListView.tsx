@@ -99,6 +99,7 @@ export const FinderListView: React.FC<FinderListViewProps> = ({ fm }) => {
             return (
               <NodeContextMenu key={node.id} node={node} fm={fm}>
                 <TableRow
+                  data-node-id={node.id}
                   onClick={(e) => {
                     e.stopPropagation();
                     fm.selectItem(node.id, {
@@ -111,14 +112,14 @@ export const FinderListView: React.FC<FinderListViewProps> = ({ fm }) => {
                     fm.openNode(node);
                   }}
                   className={cn(
-                    'h-10 cursor-default select-none transition-colors',
+                    'h-8 cursor-default select-none transition-colors',
                     selected
                       ? 'bg-[#007AFF]/12 dark:bg-[#0A84FF]/22 hover:bg-[#007AFF]/15'
                       : 'hover:bg-muted/50',
                     isCut && 'opacity-50'
                   )}
                 >
-                  <TableCell className="py-1.5">
+                  <TableCell className="py-1">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <FileGlyph
                         kind={node.kind}
@@ -126,7 +127,14 @@ export const FinderListView: React.FC<FinderListViewProps> = ({ fm }) => {
                         extension={node.extension}
                         size="sm"
                       />
-                      <span className="text-[13px] font-medium text-foreground truncate">
+                      <span
+                        className={cn(
+                          'text-[13px] font-medium truncate',
+                          selected
+                            ? 'text-[#007AFF] dark:text-[#64B5FF] font-semibold'
+                            : 'text-foreground'
+                        )}
+                      >
                         {node.name}
                       </span>
                       {node.isStarred && (
@@ -134,13 +142,13 @@ export const FinderListView: React.FC<FinderListViewProps> = ({ fm }) => {
                       )}
                     </div>
                   </TableCell>
-                  <TableCell className="py-1.5 text-xs text-muted-foreground font-mono tabular-nums whitespace-nowrap">
+                  <TableCell className="py-1 text-xs text-muted-foreground font-mono tabular-nums whitespace-nowrap">
                     {formatFinderDate(node.updatedAt)}
                   </TableCell>
-                  <TableCell className="py-1.5 text-right text-xs text-muted-foreground font-mono tabular-nums whitespace-nowrap">
+                  <TableCell className="py-1 text-right text-xs text-muted-foreground font-mono tabular-nums whitespace-nowrap">
                     {node.kind === 'folder' ? '—' : formatBytes(node.size)}
                   </TableCell>
-                  <TableCell className="py-1.5 text-xs text-muted-foreground whitespace-nowrap">
+                  <TableCell className="py-1 text-xs text-muted-foreground whitespace-nowrap">
                     {getHumanKindLabel(node)}
                   </TableCell>
                 </TableRow>

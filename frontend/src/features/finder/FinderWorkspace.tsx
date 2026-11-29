@@ -27,7 +27,91 @@ export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
   useKeyboardShortcuts(fm);
 
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const canvasRef = React.useRef<HTMLDivElement>(null);
   const [externalDragOver, setExternalDragOver] = React.useState(false);
+  const [marquee, setMarquee] = React.useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const marqueeDragRef = React.useRef<{
+    startX: number;
+    startY: number;
+    base: string[];
+    moved: boolean;
+  } | null>(null);
+  const marqueeMovedRef = React.useRef(false);
+
+  const handleCanvasMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0 || fm.viewMode === 'column') return;
+    const target = e.target as HTMLElement;
+    if (
+      target.closest('[data-node-id]') ||
+      target.closest('button, a, input, [role="button"]')
+    ) {
+      return;
+    }
+
+    const additive = e.metaKey || e.ctrlKey || e.shiftKey;
+    marqueeDragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      base: additive ? fm.selectedIds : [],
+      moved: false,
+    };
+    if (!additive) fm.clearSelection();
+  };
+
+  React.useEffect(() => {
+    const handleMove = (e: MouseEvent) => {
+      const drag = marqueeDragRef.current;
+      if (!drag) return;
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      if (!drag.moved && Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+      drag.moved = true;
+      marqueeMovedRef.current = true;
+
+      const rect = {
+        left: Math.min(drag.startX, e.clientX),
+        top: Math.min(drag.startY, e.clientY),
+        width: Math.abs(dx),
+        height: Math.abs(dy),
+      };
+      setMarquee(rect);
+
+      const container = canvasRef.current;
+      if (!container) return;
+      const hits: string[] = [];
+      container.querySelectorAll<HTMLElement>('[data-node-id]').forEach((el) => {
+        const box = el.getBoundingClientRect();
+        const intersected =
+          box.left < rect.left + rect.width &&
+          box.right > rect.left &&
+          box.top < rect.top + rect.height &&
+          box.bottom > rect.top;
+        if (intersected && el.dataset.nodeId) hits.push(el.dataset.nodeId);
+      });
+      fm.setSelection(Array.from(new Set([...drag.base, ...hits])));
+    };
+
+    const handleUp = () => {
+      if (!marqueeDragRef.current) return;
+      marqueeDragRef.current = null;
+      setMarquee(null);
+      window.setTimeout(() => {
+        marqueeMovedRef.current = false;
+      }, 0);
+    };
+
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', handleUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('mouseup', handleUp);
+    };
+  }, [fm.setSelection]);
 
   const triggerUpload = React.useCallback(() => {
     fileInputRef.current?.click();
@@ -144,7 +228,17 @@ export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
           onDrop={handleCanvasDrop}
         >
           <CanvasContextMenu fm={fm} onTriggerUpload={triggerUpload}>
-            <div className="flex-1 min-h-0 overflow-auto">
+            <div
+              ref={canvasRef}
+              onMouseDown={handleCanvasMouseDown}
+              onClickCapture={(e) => {
+                if (marqueeMovedRef.current) {
+                  e.stopPropagation();
+                  e.preventDefault();
+                }
+              }}
+              className="flex-1 min-h-0 overflow-auto"
+            >
               {fm.loading ? (
                 <div className="p-6 grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-4">
                   {Array.from({ length: 8 }).map((_, idx) => (
@@ -180,6 +274,18 @@ export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
 
         <FinderStatusBar fm={fm} />
       </div>
+
+      {marquee && (
+        <div
+          className="fixed z-50 pointer-events-none rounded-sm border border-[#007AFF]/70 bg-[#007AFF]/12"
+          style={{
+            left: marquee.left,
+            top: marquee.top,
+            width: marquee.width,
+            height: marquee.height,
+          }}
+        />
+      )}
 
       <QuickLookModal
         node={fm.dialogs.previewNode}
