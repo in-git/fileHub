@@ -6,6 +6,7 @@ import { NodeContextMenu } from '@/src/features/finder/FinderContextMenus';
 import type { FileManagerController } from '@/src/hooks/useFileManager';
 import type { FileNode } from '@/src/types/fileSystem';
 import { formatBytes } from '@/src/utils/formatters';
+import { canDragFilesToOs, startFileDragToOs } from '@/src/utils/nativeDrag';
 
 interface FinderGridViewProps {
   fm: FileManagerController;
@@ -15,6 +16,12 @@ export const FinderGridView: React.FC<FinderGridViewProps> = ({ fm }) => {
   const [dragOverFolderId, setDragOverFolderId] = React.useState<string | null>(null);
 
   const handleDragStart = (e: React.DragEvent, node: FileNode) => {
+    if (canDragFilesToOs() && node.kind === 'file' && !node.isTrashed) {
+      e.preventDefault();
+      const ids = fm.selectedIds.includes(node.id) ? fm.selectedIds : [node.id];
+      startFileDragToOs(fm.items.filter((item) => ids.includes(item.id)));
+      return;
+    }
     const ids = fm.selectedIds.includes(node.id) ? fm.selectedIds : [node.id];
     e.dataTransfer.setData('application/x-finder-nodes', JSON.stringify(ids));
     e.dataTransfer.effectAllowed = 'move';

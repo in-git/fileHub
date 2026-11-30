@@ -27,8 +27,8 @@ export const FinderStatusBar: React.FC<FinderStatusBarProps> = ({ fm }) => {
       </div>
 
       {(fm.viewMode === 'grid' || fm.viewMode === 'media') && (
-        <div className="flex items-center gap-2 w-32 shrink-0">
-          <span className="text-[10px]">缩放</span>
+        <div className="flex items-center gap-2 w-32 shrink-0 whitespace-nowrap">
+          <span className="text-[10px] shrink-0">缩放</span>
           <Slider
             min={64}
             max={128}

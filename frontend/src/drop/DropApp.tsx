@@ -7,15 +7,12 @@ import type {
 } from 'react';
 import type {FileNode} from '@/src/types/fileSystem';
 import {
-  cancelUpload,
-  completeUpload,
   fetchFolderTree,
   fetchPrefillBlob,
-  initUpload,
   loadApiContext,
   mimeExtension,
   subscribeAuthChanges,
-  uploadChunk,
+  uploadFile,
   type ApiContext,
 } from './api';
 
@@ -26,7 +23,6 @@ interface UploadTask {
   id: string;
   file: File;
   parentId: string | null;
-  uploadId: string;
   fingerprint: string;
   uploaded: number;
   size: number;
@@ -38,44 +34,6 @@ interface TaskControl {
   paused: boolean;
   canceled: boolean;
   abort: AbortController | null;
-}
-
-interface StoredUploadSession {
-  uploadId: string;
-  offset: number;
-}
-
-const CHUNK_SIZE = 4 * 1024 * 1024;
-const SESSION_STORE_KEY = 'filehub_upload_sessions_v1';
-
-function readStoredSessions(): Record<string, StoredUploadSession> {
-  try {
-    const raw = localStorage.getItem(SESSION_STORE_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, StoredUploadSession>) : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeStoredSessions(sessions: Record<string, StoredUploadSession>) {
-  try {
-    localStorage.setItem(SESSION_STORE_KEY, JSON.stringify(sessions));
-  } catch {
-    // 存储空间不足时忽略
-  }
-}
-
-function saveSession(fingerprint: string, session: StoredUploadSession) {
-  const sessions = readStoredSessions();
-  sessions[fingerprint] = session;
-  writeStoredSessions(sessions);
-}
-
-function clearSession(fingerprint: string) {
-  const sessions = readStoredSessions();
-  if (!(fingerprint in sessions)) return;
-  delete sessions[fingerprint];
-  writeStoredSessions(sessions);
 }
 
 function createId(): string {
@@ -102,8 +60,8 @@ function fileKey(file: File): string {
   return `${file.name}:${file.size}:${file.lastModified}`;
 }
 
-/** 断点记录按「目标目录 + 文件」隔离，避免换目录后复用上一次的 uploadId 传到旧目录。 */
-function sessionKey(fingerprint: string, parentId: string | null): string {
+/** 同一目标目录下的同一文件视为同一任务，避免重复排队。 */
+function taskKey(fingerprint: string, parentId: string | null): string {
   return `${parentId ?? 'root'}|${fingerprint}`;
 }
 
@@ -261,53 +219,27 @@ export default function DropApp() {
       controlsRef.current.set(taskId, control);
       control.paused = false;
       control.canceled = false;
-      patchTask(taskId, {state: 'uploading', error: undefined});
-      const session = sessionKey(task.fingerprint, task.parentId);
+      control.abort = new AbortController();
+      patchTask(taskId, {state: 'uploading', error: undefined, uploaded: 0});
 
       try {
-        const state = await initUpload(api, {
-          uploadId: task.uploadId,
-          name: task.file.name,
-          size: task.size,
-          mimeType: task.file.type || 'application/octet-stream',
-          parentId: task.parentId,
-        });
-        let offset = Math.min(state.offset, task.size);
-        patchTask(taskId, {uploaded: offset});
-        saveSession(session, {uploadId: task.uploadId, offset});
-
-        while (offset < task.size) {
-          if (control.canceled) return;
-          if (control.paused) {
-            patchTask(taskId, {state: 'paused'});
-            saveSession(session, {uploadId: task.uploadId, offset});
-            return;
-          }
-
-          control.abort = new AbortController();
-          const chunk = task.file.slice(offset, Math.min(offset + CHUNK_SIZE, task.size));
-          const result = await uploadChunk(api, task.uploadId, offset, chunk, control.abort.signal);
-          control.abort = null;
-          offset = Math.min(result.offset, task.size);
-          patchTask(taskId, {uploaded: offset});
-          saveSession(session, {uploadId: task.uploadId, offset});
-        }
-
-        await completeUpload(api, task.uploadId);
-        clearSession(session);
+        await uploadFile(
+          api,
+          task.file,
+          task.parentId,
+          (loaded) => patchTask(taskId, {uploaded: Math.min(loaded, task.size)}),
+          control.abort.signal
+        );
+        control.abort = null;
         patchTask(taskId, {state: 'done', uploaded: task.size});
       } catch (uploadError) {
         control.abort = null;
         if (control.canceled) return;
-        const offset =
-          tasksRef.current.find((item) => item.id === taskId)?.uploaded ?? task.uploaded;
         if (control.paused) {
-          patchTask(taskId, {state: 'paused'});
-          saveSession(session, {uploadId: task.uploadId, offset});
+          patchTask(taskId, {state: 'paused', uploaded: 0});
           return;
         }
-        patchTask(taskId, {state: 'error', error: errorText(uploadError)});
-        saveSession(session, {uploadId: task.uploadId, offset});
+        patchTask(taskId, {state: 'error', error: errorText(uploadError), uploaded: 0});
       }
     },
     [patchTask]
@@ -339,25 +271,22 @@ export default function DropApp() {
       const active = new Set(
         tasksRef.current
           .filter((task) => task.state !== 'done' && task.state !== 'canceled')
-          .map((task) => sessionKey(task.fingerprint, task.parentId))
+          .map((task) => taskKey(task.fingerprint, task.parentId))
       );
-      const stored = readStoredSessions();
       const added: UploadTask[] = [];
 
       for (const file of files) {
         const fingerprint = fileKey(file);
-        const key = sessionKey(fingerprint, parentId);
+        const key = taskKey(fingerprint, parentId);
         if (active.has(key)) continue;
         active.add(key);
 
-        const saved = stored[key];
         added.push({
           id: createId(),
           file,
           parentId,
-          uploadId: saved?.uploadId ?? createId(),
           fingerprint,
-          uploaded: Math.min(saved?.offset ?? 0, file.size),
+          uploaded: 0,
           size: file.size,
           state: 'queued',
         });
@@ -433,10 +362,7 @@ export default function DropApp() {
       control.abort?.abort();
     }
     if (!task) return;
-    clearSession(sessionKey(task.fingerprint, task.parentId));
     syncTasks((previous) => previous.filter((item) => item.id !== taskId));
-    const api = ctxRef.current;
-    if (api) void cancelUpload(api, task.uploadId).catch(() => undefined);
   };
 
   const clearFinished = () => {

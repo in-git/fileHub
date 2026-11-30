@@ -14,12 +14,20 @@ import { NodeContextMenu } from '@/src/features/finder/FinderContextMenus';
 import type { FileManagerController } from '@/src/hooks/useFileManager';
 import type { SortField } from '@/src/types/fileSystem';
 import { formatBytes, formatFinderDate, getHumanKindLabel } from '@/src/utils/formatters';
+import { canDragFilesToOs, startFileDragToOs } from '@/src/utils/nativeDrag';
 
 interface FinderListViewProps {
   fm: FileManagerController;
 }
 
 export const FinderListView: React.FC<FinderListViewProps> = ({ fm }) => {
+  const nativeDragEnabled = canDragFilesToOs();
+
+  const handleDragStart = (e: React.DragEvent, nodeId: string) => {
+    e.preventDefault();
+    const ids = fm.selectedIds.includes(nodeId) ? fm.selectedIds : [nodeId];
+    startFileDragToOs(fm.items.filter((item) => ids.includes(item.id)));
+  };
   const toggleSort = (field: SortField) => {
     if (fm.sortBy === field) {
       fm.setSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'));
@@ -100,6 +108,8 @@ export const FinderListView: React.FC<FinderListViewProps> = ({ fm }) => {
               <NodeContextMenu key={node.id} node={node} fm={fm}>
                 <TableRow
                   data-node-id={node.id}
+                  draggable={nativeDragEnabled && node.kind === 'file' && !node.isTrashed}
+                  onDragStart={(e) => handleDragStart(e, node.id)}
                   onClick={(e) => {
                     e.stopPropagation();
                     fm.selectItem(node.id, {

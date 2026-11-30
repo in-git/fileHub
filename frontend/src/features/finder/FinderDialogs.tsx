@@ -73,8 +73,17 @@ const FILE_TEMPLATES: Record<string, { label: string; defaultName: string; conte
 export const FinderDialogs: React.FC<FinderDialogsProps> = ({ fm }) => {
   // New Folder state
   const [folderName, setFolderName] = React.useState('未命名文件夹');
+  const folderNameRef = React.useRef<HTMLInputElement>(null);
   React.useEffect(() => {
-    if (fm.dialogs.newFolderOpen) setFolderName('未命名文件夹');
+    if (!fm.dialogs.newFolderOpen) {
+      setFolderName('未命名文件夹');
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      folderNameRef.current?.focus();
+      folderNameRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [fm.dialogs.newFolderOpen]);
 
   // New File state
@@ -138,6 +147,7 @@ export const FinderDialogs: React.FC<FinderDialogsProps> = ({ fm }) => {
               </Label>
               <Input
                 id="new-folder-name"
+                ref={folderNameRef}
                 value={folderName}
                 onChange={(e) => setFolderName(e.target.value)}
                 autoFocus

@@ -16,6 +16,18 @@ export interface LocationState {
   special?: SpecialFolderId;
 }
 
+const VIEW_MODE_STORAGE_KEY = 'finder_view_mode_v1';
+
+function loadViewMode(): ViewMode {
+  try {
+    const saved = localStorage.getItem(VIEW_MODE_STORAGE_KEY);
+    if (saved === 'grid' || saved === 'list' || saved === 'media') return saved;
+  } catch {
+    // ignore
+  }
+  return 'grid';
+}
+
 export interface DialogState {
   newFolderOpen: boolean;
   newFolderParentId: string | null;
@@ -76,7 +88,14 @@ export function useFileManager() {
   }, [currentLocation, folderTree]);
 
   const [loading, setLoading] = React.useState(true);
-  const [viewMode, setViewMode] = React.useState<ViewMode>('grid');
+  const [viewMode, setViewMode] = React.useState<ViewMode>(loadViewMode);
+  React.useEffect(() => {
+    try {
+      localStorage.setItem(VIEW_MODE_STORAGE_KEY, viewMode);
+    } catch {
+      // ignore
+    }
+  }, [viewMode]);
   const [iconScale, setIconScale] = React.useState<number>(88);
   const [sortBy, setSortBy] = React.useState<SortField>('name');
   const [sortOrder, setSortOrder] = React.useState<SortOrder>('asc');

@@ -109,56 +109,57 @@ export function fetchFolderTree(ctx: ApiContext): Promise<FileNode[]> {
   return request<FileNode[]>(ctx, '/api/v1/files/tree');
 }
 
-export interface UploadInitInput {
-  uploadId: string;
-  name: string;
-  size: number;
-  mimeType: string;
-  parentId: string | null;
-}
-
-export interface UploadState {
-  uploadId: string;
-  offset: number;
-  size: number;
-}
-
-export function initUpload(ctx: ApiContext, input: UploadInitInput): Promise<UploadState> {
-  return request<UploadState>(ctx, '/api/v1/uploads/init', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(input),
-  });
-}
-
-export function uploadChunk(
+export function uploadFile(
   ctx: ApiContext,
-  uploadId: string,
-  offset: number,
-  chunk: Blob,
+  file: File,
+  parentId: string | null,
+  onProgress?: (loaded: number) => void,
   signal?: AbortSignal
-): Promise<UploadState> {
-  return request<UploadState>(
-    ctx,
-    `/api/v1/uploads/${encodeURIComponent(uploadId)}/chunk?offset=${offset}`,
-    {
-      method: 'PUT',
-      headers: {'Content-Type': 'application/octet-stream'},
-      body: chunk,
-      signal,
+): Promise<FileNode> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', fileUrl(ctx, '/api/v1/files/upload'));
+    xhr.setRequestHeader('X-Auth-Token', ctx.token);
+
+    const form = new FormData();
+    form.append('parentId', parentId ?? 'root');
+    form.append('files', file, file.name);
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress?.(event.loaded);
+    };
+    xhr.onload = () => {
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new Error(xhr.responseText || `请求失败 (${xhr.status})`));
+        return;
+      }
+      try {
+        const payload = JSON.parse(xhr.responseText) as
+          | {data?: FileNode[]}
+          | FileNode[];
+        const nodes = Array.isArray(payload) ? payload : payload.data;
+        const node = nodes?.[0];
+        if (!node) {
+          reject(new Error('上传失败：服务器未返回文件信息'));
+          return;
+        }
+        resolve(node);
+      } catch {
+        reject(new Error('上传失败：服务器返回格式异常'));
+      }
+    };
+    xhr.onerror = () => reject(new Error('网络错误，上传失败'));
+    xhr.onabort = () => reject(new DOMException('上传已取消', 'AbortError'));
+
+    if (signal) {
+      if (signal.aborted) {
+        xhr.abort();
+        return;
+      }
+      signal.addEventListener('abort', () => xhr.abort(), {once: true});
     }
-  );
-}
 
-export function completeUpload(ctx: ApiContext, uploadId: string): Promise<FileNode> {
-  return request<FileNode>(ctx, `/api/v1/uploads/${encodeURIComponent(uploadId)}/complete`, {
-    method: 'POST',
-  });
-}
-
-export async function cancelUpload(ctx: ApiContext, uploadId: string): Promise<void> {
-  await request<{canceled: boolean}>(ctx, `/api/v1/uploads/${encodeURIComponent(uploadId)}`, {
-    method: 'DELETE',
+    xhr.send(form);
   });
 }
 

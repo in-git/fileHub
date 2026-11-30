@@ -11,8 +11,10 @@ import {
   Image as ImageIcon,
   LogOut,
   Monitor,
+  Moon,
   Music,
   Star,
+  Sun,
   Trash2,
   UserRound,
 } from 'lucide-react';
@@ -25,6 +27,7 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import type { FileManagerController } from '@/src/hooks/useFileManager';
+import type { ThemeMode } from '@/src/hooks/useTheme';
 import { PersonalCenterDialog } from '@/src/features/auth/PersonalCenterDialog';
 import { authService } from '@/src/services/authService';
 import type { FileNode } from '@/src/types/fileSystem';
@@ -32,6 +35,8 @@ import { formatBytes } from '@/src/utils/formatters';
 
 interface FinderSidebarProps {
   fm: FileManagerController;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
 }
 
 const FOLDER_ICON_MAP: Record<string, React.ReactNode> = {
@@ -42,7 +47,7 @@ const FOLDER_ICON_MAP: Record<string, React.ReactNode> = {
   'fld-media': <Music className="size-4 text-[#007AFF]" />,
 };
 
-export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm }) => {
+export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm, theme, onToggleTheme }) => {
   const [expandedFolders, setExpandedFolders] = React.useState<Set<string>>(new Set());
   const [dropTarget, setDropTarget] = React.useState<string | '__root__' | null>(null);
 
@@ -222,6 +227,22 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm }) => {
                 >
                   显示简介
                 </ContextMenuItem>
+                <ContextMenuSeparator />
+                <ContextMenuItem
+                  variant="destructive"
+                  onClick={() => {
+                    if (
+                      !fm.currentLocation.special &&
+                      fm.currentLocation.parentId === folder.id
+                    ) {
+                      fm.navigateTo({ parentId: folder.parentId });
+                    }
+                    fm.moveToTrash([folder]);
+                  }}
+                >
+                  <Trash2 className="size-4" />
+                  删除
+                </ContextMenuItem>
               </ContextMenuContent>
             </ContextMenu>
           </div>
@@ -232,13 +253,17 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm }) => {
 
   return (
     <aside className="w-60 shrink-0 flex flex-col border-r border-sidebar-border bg-sidebar/95 backdrop-blur-2xl select-none">
-      {/* macOS Traffic Light Chrome + Workspace Identity */}
+      {/* Theme Toggle + Workspace Identity */}
       <div className="h-12 px-4 flex items-center justify-between border-b border-sidebar-border/70">
-        <div className="flex items-center gap-2">
-          <span className="size-3 rounded-full bg-[#FF5F56] ring-1 ring-black/10" />
-          <span className="size-3 rounded-full bg-[#FFBD2E] ring-1 ring-black/10" />
-          <span className="size-3 rounded-full bg-[#27C93F] ring-1 ring-black/10" />
-        </div>
+        <button
+          type="button"
+          onClick={onToggleTheme}
+          title={theme === 'light' ? '切换到深色外观' : '切换到浅色外观'}
+          aria-label="切换主题"
+          className="size-7 flex items-center justify-center rounded-lg text-muted-foreground hover:bg-sidebar-accent/70 transition-colors"
+        >
+          {theme === 'light' ? <Moon className="size-4" /> : <Sun className="size-4" />}
+        </button>
         <span className="font-heading text-xs font-semibold tracking-tight text-muted-foreground">
           访达 · Finder
         </span>
@@ -287,23 +312,41 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm }) => {
             我的文件
           </div>
           <nav className="space-y-0.5">
-            <button
-              type="button"
-              onClick={() => fm.navigateTo({ parentId: null })}
-              onDragOver={(e) => handleDragOver(e, null)}
-              onDragLeave={() => handleDragLeave(null)}
-              onDrop={(e) => handleDrop(e, null)}
-              className={cn(
-                'w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] transition-colors',
-                isNavActive({ parentId: null })
-                  ? 'bg-sidebar-accent text-foreground font-medium'
-                  : 'text-sidebar-foreground/85 hover:bg-sidebar-accent/70',
-                dropTarget === '__root__' && 'ring-2 ring-[#007AFF] bg-[#007AFF]/12'
-              )}
-            >
-              <HardDrive className="size-4 text-[#007AFF] shrink-0" />
-              <span className="truncate">全部文件</span>
-            </button>
+            <ContextMenu>
+              <ContextMenuTrigger className="block w-full">
+                <button
+                  type="button"
+                  onClick={() => fm.navigateTo({ parentId: null })}
+                  onDragOver={(e) => handleDragOver(e, null)}
+                  onDragLeave={() => handleDragLeave(null)}
+                  onDrop={(e) => handleDrop(e, null)}
+                  className={cn(
+                    'w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] transition-colors',
+                    isNavActive({ parentId: null })
+                      ? 'bg-sidebar-accent text-foreground font-medium'
+                      : 'text-sidebar-foreground/85 hover:bg-sidebar-accent/70',
+                    dropTarget === '__root__' && 'ring-2 ring-[#007AFF] bg-[#007AFF]/12'
+                  )}
+                >
+                  <HardDrive className="size-4 text-[#007AFF] shrink-0" />
+                  <span className="truncate">全部文件</span>
+                </button>
+              </ContextMenuTrigger>
+              <ContextMenuContent className="w-48 rounded-xl">
+                <ContextMenuItem
+                  onClick={() =>
+                    fm.setDialogs((d) => ({
+                      ...d,
+                      newFolderOpen: true,
+                      newFolderParentId: null,
+                    }))
+                  }
+                >
+                  <FolderPlus className="size-4" />
+                  新建文件夹
+                </ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
 
             {renderFolderTree(null)}
           </nav>

@@ -12,10 +12,8 @@ import {
   Images,
   LayoutGrid,
   List,
-  Moon,
   Plus,
   Search,
-  Sun,
   Trash2,
   Upload,
   X,
@@ -36,22 +34,14 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { PathBreadcrumb, type BreadcrumbSegment } from '@/components/common/PathBreadcrumb';
 import type { FileManagerController } from '@/src/hooks/useFileManager';
-import type { ThemeMode } from '@/src/hooks/useTheme';
 import type { SortField, ViewMode } from '@/src/types/fileSystem';
 
 interface FinderToolbarProps {
   fm: FileManagerController;
-  theme: ThemeMode;
-  onToggleTheme: () => void;
   onTriggerUpload: () => void;
 }
 
-export const FinderToolbar: React.FC<FinderToolbarProps> = ({
-  fm,
-  theme,
-  onToggleTheme,
-  onTriggerUpload,
-}) => {
+export const FinderToolbar: React.FC<FinderToolbarProps> = ({ fm, onTriggerUpload }) => {
   const segments: BreadcrumbSegment[] = React.useMemo(() => {
     if (fm.searchQuery.trim()) {
       return [{ id: null, label: `搜索结果：“${fm.searchQuery.trim()}”` }];
@@ -319,16 +309,12 @@ export const FinderToolbar: React.FC<FinderToolbarProps> = ({
           )}
         </div>
 
-        {/* Light / Dark Mode Toggle */}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          onClick={onToggleTheme}
-          title={theme === 'light' ? '切换到深色外观' : '切换到浅色外观'}
-        >
-          {theme === 'light' ? <Moon className="size-4" /> : <Sun className="size-4" />}
-        </Button>
+        {/* macOS Traffic Light Chrome */}
+        <div className="flex items-center gap-2 shrink-0 pl-1">
+          <span className="size-3 rounded-full bg-[#FF5F56] ring-1 ring-black/10" />
+          <span className="size-3 rounded-full bg-[#FFBD2E] ring-1 ring-black/10" />
+          <span className="size-3 rounded-full bg-[#27C93F] ring-1 ring-black/10" />
+        </div>
       </div>
     </header>
   );
