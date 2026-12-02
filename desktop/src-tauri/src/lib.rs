@@ -204,11 +204,11 @@ fn start_file_drag(files: Vec<DragFile>) -> Result<(), String> {
 
     #[cfg(windows)]
     {
-        std::thread::spawn(move || {
-            if let Err(error) = start_drag(files) {
-                eprintln!("[drag-out] {error}");
-            }
-        });
+        // Windows 原生拖放必须在主线程、当前拖拽手势内启动，
+        // 放到后台线程会导致资源管理器收不到拖拽数据。
+        if let Err(error) = start_drag(files) {
+            eprintln!("[drag-out] {error}");
+        }
         Ok(())
     }
 

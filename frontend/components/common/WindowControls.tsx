@@ -13,7 +13,7 @@ export function WindowControls() {
       onMouseDown={(event) => {
         if (event.detail > 1) event.stopPropagation();
       }}
-      className="fixed inset-x-0 top-0 z-[100] flex h-7 select-none items-center bg-transparent"
+      className="fixed inset-x-0 top-0 z-[100] flex h-7 select-none items-center border-b border-border/60 bg-muted/90 backdrop-blur-xl"
     >
       <span className="pl-3 text-[11px] font-medium text-foreground/70">文龙文件管理</span>
       <div

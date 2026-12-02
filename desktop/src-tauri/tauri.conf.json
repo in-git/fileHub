@@ -1,11 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "FileHub",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "identifier": "com.filehub.desktop",
   "build": {
     "beforeDevCommand": "npm --prefix ../frontend run dev",
-    "devUrl": "http://localhost:3000",
+    "devUrl": "http://localhost:42719",
     "beforeBuildCommand": "npm --prefix ../frontend run build",
     "frontendDist": "../../frontend/dist"
   },

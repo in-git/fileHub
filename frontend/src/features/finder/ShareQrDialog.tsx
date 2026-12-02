@@ -35,7 +35,7 @@ export const ShareQrDialog: React.FC<ShareQrDialogProps> = ({ node, onClose }) =
     authService
       .createShareToken(node.id)
       .then(async ({ token }) => {
-        const base = authService.getBaseUrl();
+        const base = await authService.getLanBaseUrl();
         const url = `${base}/api/share/${token}`;
         const dataUrl = await QRCode.toDataURL(url, {
           width: 240,

@@ -19,37 +19,35 @@ export function canDragFilesToOs(): boolean {
   return getTauriInvoke() !== null;
 }
 
-/** 把网盘文件作为原生文件拖到 Windows 资源管理器 / 桌面。 */
+/**
+ * 把网盘文件作为原生文件拖到 Windows 资源管理器 / 桌面。
+ * 必须在 dragstart 回调中同步调用：原生拖放依赖当前手势上下文，
+ * 异步 await 之后再调用会导致 Windows 侧收不到拖拽。
+ */
 export function startFileDragToOs(nodes: FileNode[]): void {
   const invoke = getTauriInvoke();
   if (!invoke) return;
 
-  const files = nodes.filter((node) => node.kind === 'file' && !node.isTrashed);
-  if (files.length === 0) return;
-  if (serviceRegistry.getConfig().adapterMode !== 'rest') return;
+  const config = serviceRegistry.getConfig();
+  if (config.adapterMode !== 'rest') return;
+  const base = config.baseUrl.trim().replace(/\/+$/, '');
+  if (!base) return;
 
-  const service = serviceRegistry.restService;
-  void Promise.all(
-    files.map(async (node) => {
-      try {
-        const url = await service.getPreviewUrl(node.id);
-        if (!/^https?:\/\//i.test(url)) return null;
-        return { url, name: node.name, size: node.size };
-      } catch {
-        return null;
-      }
-    })
-  )
-    .then((entries) => {
-      const valid = entries.filter(
-        (entry): entry is { url: string; name: string; size: number } => entry !== null
-      );
-      if (valid.length === 0) return;
-      void invoke('start_file_drag', { files: valid }).catch(() => {
-        // 忽略拖出失败，保持界面无感
-      });
-    })
-    .catch(() => {
-      // ignore
-    });
+  const params = new URLSearchParams();
+  if (config.sharecode.trim()) params.set('sharecode', config.sharecode.trim());
+  if (config.authToken.trim()) params.set('token', config.authToken.trim());
+  const query = params.toString();
+
+  const files = nodes
+    .filter((node) => node.kind === 'file' && !node.isTrashed)
+    .map((node) => ({
+      url: `${base}/api/v1/files/${encodeURIComponent(node.id)}/download${query ? `?${query}` : ''}`,
+      name: node.name,
+      size: node.size,
+    }));
+  if (files.length === 0) return;
+
+  void invoke('start_file_drag', { files }).catch(() => {
+    // 忽略拖出失败，保持界面无感
+  });
 }

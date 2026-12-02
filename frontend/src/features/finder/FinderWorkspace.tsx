@@ -21,6 +21,23 @@ interface FinderWorkspaceProps {
   onToggleTheme: () => void;
 }
 
+const SIDEBAR_WIDTH_KEY = 'finder_sidebar_width_v1';
+const DEFAULT_SIDEBAR_WIDTH = 240;
+const MIN_SIDEBAR_WIDTH = 180;
+const MAX_SIDEBAR_WIDTH = 420;
+
+function loadSidebarWidth(): number {
+  try {
+    const saved = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    if (Number.isFinite(saved) && saved >= MIN_SIDEBAR_WIDTH && saved <= MAX_SIDEBAR_WIDTH) {
+      return saved;
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_SIDEBAR_WIDTH;
+}
+
 export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
   theme,
   onToggleTheme,
@@ -44,6 +61,51 @@ export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
     moved: boolean;
   } | null>(null);
   const marqueeMovedRef = React.useRef(false);
+  const marqueePointerRef = React.useRef({ x: 0, y: 0 });
+  const marqueeRafRef = React.useRef<number | null>(null);
+  const marqueeLastRectRef = React.useRef<string | null>(null);
+  const marqueeLastHitsRef = React.useRef<string | null>(null);
+
+  const [sidebarWidth, setSidebarWidth] = React.useState<number>(loadSidebarWidth);
+  const sidebarResizingRef = React.useRef(false);
+
+  React.useEffect(() => {
+    try {
+      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth));
+    } catch {
+      // ignore
+    }
+  }, [sidebarWidth]);
+
+  React.useEffect(() => {
+    const handleMove = (e: PointerEvent) => {
+      if (!sidebarResizingRef.current) return;
+      const next = Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, e.clientX));
+      setSidebarWidth(next);
+    };
+    const handleUp = () => {
+      if (!sidebarResizingRef.current) return;
+      sidebarResizingRef.current = false;
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    return () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+  }, []);
+
+  const handleSidebarResizeStart = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    sidebarResizingRef.current = true;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+  };
 
   const handleCanvasMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
@@ -56,6 +118,7 @@ export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
     }
 
     const additive = e.metaKey || e.ctrlKey || e.shiftKey;
+    marqueePointerRef.current = { x: e.clientX, y: e.clientY };
     marqueeDragRef.current = {
       startX: e.clientX,
       startY: e.clientY,
@@ -66,25 +129,26 @@ export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
   };
 
   React.useEffect(() => {
-    const handleMove = (e: MouseEvent) => {
+    const MARQUEE_EDGE = 48;
+    const MARQUEE_MAX_SPEED = 20;
+
+    const updateSelection = () => {
       const drag = marqueeDragRef.current;
-      if (!drag) return;
-      const dx = e.clientX - drag.startX;
-      const dy = e.clientY - drag.startY;
-      if (!drag.moved && Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
-      drag.moved = true;
-      marqueeMovedRef.current = true;
-
-      const rect = {
-        left: Math.min(drag.startX, e.clientX),
-        top: Math.min(drag.startY, e.clientY),
-        width: Math.abs(dx),
-        height: Math.abs(dy),
-      };
-      setMarquee(rect);
-
       const container = canvasRef.current;
-      if (!container) return;
+      if (!drag || !container || !drag.moved) return;
+      const { x, y } = marqueePointerRef.current;
+      const rect = {
+        left: Math.min(drag.startX, x),
+        top: Math.min(drag.startY, y),
+        width: Math.abs(x - drag.startX),
+        height: Math.abs(y - drag.startY),
+      };
+      const rectKey = `${rect.left},${rect.top},${rect.width},${rect.height}`;
+      if (marqueeLastRectRef.current !== rectKey) {
+        marqueeLastRectRef.current = rectKey;
+        setMarquee(rect);
+      }
+
       const hits: string[] = [];
       container.querySelectorAll<HTMLElement>('[data-node-id]').forEach((el) => {
         const box = el.getBoundingClientRect();
@@ -95,13 +159,66 @@ export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
           box.bottom > rect.top;
         if (intersected && el.dataset.nodeId) hits.push(el.dataset.nodeId);
       });
-      fm.setSelection(Array.from(new Set([...drag.base, ...hits])));
+      const hitsKey = hits.join('|');
+      if (marqueeLastHitsRef.current !== hitsKey) {
+        marqueeLastHitsRef.current = hitsKey;
+        fm.setSelection(Array.from(new Set([...drag.base, ...hits])));
+      }
+    };
+
+    const tick = () => {
+      const drag = marqueeDragRef.current;
+      const container = canvasRef.current;
+      if (!drag || !container) {
+        marqueeRafRef.current = null;
+        return;
+      }
+      if (drag.moved) {
+        const bounds = container.getBoundingClientRect();
+        const { x, y } = marqueePointerRef.current;
+        let dx = 0;
+        let dy = 0;
+        if (x < bounds.left + MARQUEE_EDGE) {
+          dx = -Math.ceil(((bounds.left + MARQUEE_EDGE - x) / MARQUEE_EDGE) * MARQUEE_MAX_SPEED);
+        } else if (x > bounds.right - MARQUEE_EDGE) {
+          dx = Math.ceil(((x - (bounds.right - MARQUEE_EDGE)) / MARQUEE_EDGE) * MARQUEE_MAX_SPEED);
+        }
+        if (y < bounds.top + MARQUEE_EDGE) {
+          dy = -Math.ceil(((bounds.top + MARQUEE_EDGE - y) / MARQUEE_EDGE) * MARQUEE_MAX_SPEED);
+        } else if (y > bounds.bottom - MARQUEE_EDGE) {
+          dy = Math.ceil(((y - (bounds.bottom - MARQUEE_EDGE)) / MARQUEE_EDGE) * MARQUEE_MAX_SPEED);
+        }
+        if (dx || dy) container.scrollBy(dx, dy);
+        updateSelection();
+      }
+      marqueeRafRef.current = window.requestAnimationFrame(tick);
+    };
+
+    const handleMove = (e: MouseEvent) => {
+      const drag = marqueeDragRef.current;
+      if (!drag) return;
+      marqueePointerRef.current = { x: e.clientX, y: e.clientY };
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      if (!drag.moved && Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+      drag.moved = true;
+      marqueeMovedRef.current = true;
+      updateSelection();
+      if (marqueeRafRef.current === null) {
+        marqueeRafRef.current = window.requestAnimationFrame(tick);
+      }
     };
 
     const handleUp = () => {
       if (!marqueeDragRef.current) return;
       marqueeDragRef.current = null;
       setMarquee(null);
+      marqueeLastRectRef.current = null;
+      marqueeLastHitsRef.current = null;
+      if (marqueeRafRef.current !== null) {
+        window.cancelAnimationFrame(marqueeRafRef.current);
+        marqueeRafRef.current = null;
+      }
       window.setTimeout(() => {
         marqueeMovedRef.current = false;
       }, 0);
@@ -112,6 +229,10 @@ export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
     return () => {
       window.removeEventListener('mousemove', handleMove);
       window.removeEventListener('mouseup', handleUp);
+      if (marqueeRafRef.current !== null) {
+        window.cancelAnimationFrame(marqueeRafRef.current);
+        marqueeRafRef.current = null;
+      }
     };
   }, [fm.setSelection]);
 
@@ -198,7 +319,21 @@ export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
         className="hidden"
       />
 
-      <FinderSidebar fm={fm} theme={theme} onToggleTheme={onToggleTheme} />
+      <FinderSidebar
+        fm={fm}
+        theme={theme}
+        onToggleTheme={onToggleTheme}
+        width={sidebarWidth}
+      />
+
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整侧边栏宽度"
+        title="拖拽调整侧边栏宽度"
+        onPointerDown={handleSidebarResizeStart}
+        className="w-[3px] shrink-0 cursor-col-resize bg-transparent hover:bg-[#007AFF]/40 active:bg-[#007AFF]/60 transition-colors z-10"
+      />
 
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
         <FinderToolbar fm={fm} onTriggerUpload={triggerUpload} />

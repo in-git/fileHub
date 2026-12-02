@@ -93,7 +93,7 @@ export const NodeContextMenu: React.FC<NodeContextMenuProps> = ({ node, fm, chil
               }
             >
               <Trash2 className="size-4" />
-              立即彻底删除 ({targetNodes.length})
+              彻底删除 ({targetNodes.length})
               <ContextMenuShortcut>⌫</ContextMenuShortcut>
             </ContextMenuItem>
           </>

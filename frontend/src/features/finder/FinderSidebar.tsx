@@ -9,13 +9,10 @@ import {
   FolderPlus,
   HardDrive,
   Image as ImageIcon,
-  Link2,
   LogOut,
   Monitor,
-  Moon,
   Music,
   Star,
-  Sun,
   Trash2,
   UserRound,
 } from 'lucide-react';
@@ -39,6 +36,7 @@ interface FinderSidebarProps {
   fm: FileManagerController;
   theme: ThemeMode;
   onToggleTheme: () => void;
+  width?: number;
 }
 
 const FOLDER_ICON_MAP: Record<string, React.ReactNode> = {
@@ -49,7 +47,12 @@ const FOLDER_ICON_MAP: Record<string, React.ReactNode> = {
   'fld-media': <Music className="size-4 text-[#007AFF]" />,
 };
 
-export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm, theme, onToggleTheme }) => {
+export const FinderSidebar: React.FC<FinderSidebarProps> = ({
+  fm,
+  theme,
+  onToggleTheme,
+  width = 240,
+}) => {
   const [expandedFolders, setExpandedFolders] = React.useState<Set<string>>(new Set());
   const [dropTarget, setDropTarget] = React.useState<string | '__root__' | null>(null);
 
@@ -106,6 +109,32 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm, theme, onToggl
     return map;
   }, [fm.folderTree]);
 
+  const FOLDER_INDENT = 12;
+
+  const flatFolders = React.useMemo(() => {
+    const rows: Array<{
+      folder: FileNode;
+      depth: number;
+      ancestorLastFlags: boolean[];
+    }> = [];
+    const walk = (
+      parentId: string | null,
+      depth: number,
+      ancestorLastFlags: boolean[]
+    ) => {
+      const siblings = foldersByParent.get(parentId) ?? [];
+      siblings.forEach((folder, index) => {
+        const isLast = index === siblings.length - 1;
+        rows.push({ folder, depth, ancestorLastFlags });
+        if (expandedFolders.has(folder.id) && (foldersByParent.get(folder.id)?.length ?? 0) > 0) {
+          walk(folder.id, depth + 1, [...ancestorLastFlags, isLast]);
+        }
+      });
+    };
+    walk(null, 0, []);
+    return rows;
+  }, [foldersByParent, expandedFolders]);
+
   React.useEffect(() => {
     let cursor = fm.currentLocation.special ? null : fm.currentLocation.parentId;
     const chain: string[] = [];
@@ -140,6 +169,24 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm, theme, onToggl
   const [, forceUpdate] = React.useReducer((x) => x + 1, 0);
 
   React.useEffect(() => authService.subscribe(forceUpdate), []);
+
+  const asideRef = React.useRef<HTMLElement | null>(null);
+  const activeFolderRef = React.useRef<FileNode | null>(null);
+
+  React.useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'F2' || event.defaultPrevented) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (!active || !asideRef.current?.contains(active)) return;
+      const folder = activeFolderRef.current;
+      if (!folder) return;
+      event.preventDefault();
+      fm.setDialogs((d) => ({ ...d, renameNode: folder }));
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [fm.setDialogs]);
+
   const usagePct = Math.min(
     100,
     Math.round((fm.quota.usedBytes / Math.max(1, fm.quota.totalBytes)) * 1000) / 10
@@ -156,15 +203,29 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm, theme, onToggl
     );
   };
 
-  const renderFolderTree = (parentId: string | null, depth = 0): React.ReactNode =>
-    (foldersByParent.get(parentId) ?? []).map((folder) => {
+  const renderFolderRows = () =>
+    flatFolders.map(({ folder, depth, ancestorLastFlags }) => {
       const children = foldersByParent.get(folder.id) ?? [];
       const expanded = expandedFolders.has(folder.id);
       const active = isNavActive({ parentId: folder.id });
 
       return (
-        <div key={folder.id}>
-          <div className="flex items-center gap-0.5" style={{ paddingLeft: depth * 12 }}>
+        <div key={folder.id} className="relative w-full">
+          {ancestorLastFlags.map((ancestorIsLast, level) => (
+            <span
+              key={level}
+              aria-hidden
+              className="pointer-events-none absolute top-0 w-px bg-sidebar-border/70"
+              style={{
+                left: 8 + level * FOLDER_INDENT + 6,
+                height: ancestorIsLast ? '50%' : '100%',
+              }}
+            />
+          ))}
+          <div
+            className="relative flex items-center gap-0.5"
+            style={{ paddingLeft: 8 + depth * FOLDER_INDENT }}
+          >
             <button
               type="button"
               onClick={() => toggleFolder(folder.id)}
@@ -182,10 +243,21 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm, theme, onToggl
                 <button
                   type="button"
                   onClick={() => {
+                    activeFolderRef.current = folder;
                     if (children.length > 0) {
                       setExpandedFolders((prev) => new Set(prev).add(folder.id));
                     }
                     fm.navigateTo({ parentId: folder.id });
+                  }}
+                  onFocus={() => {
+                    activeFolderRef.current = folder;
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'F2') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      fm.setDialogs((d) => ({ ...d, renameNode: folder }));
+                    }
                   }}
                   onDragOver={(e) => handleDragOver(e, folder.id)}
                   onDragLeave={() => handleDragLeave(folder.id)}
@@ -251,26 +323,16 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm, theme, onToggl
               </ContextMenuContent>
             </ContextMenu>
           </div>
-          {expanded && children.length > 0 && renderFolderTree(folder.id, depth + 1)}
         </div>
       );
     });
 
   return (
-    <aside className="w-60 shrink-0 flex flex-col border-r border-sidebar-border bg-sidebar/95 backdrop-blur-2xl select-none">
-      {/* Theme Toggle + Workspace Identity */}
-      <div className="h-12 px-4 flex items-center justify-between border-b border-sidebar-border/70">
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          title={theme === 'light' ? '切换到深色外观' : '切换到浅色外观'}
-          aria-label="切换主题"
-          className="size-7 flex items-center justify-center rounded-lg text-muted-foreground hover:bg-sidebar-accent/70 transition-colors"
-        >
-          {theme === 'light' ? <Moon className="size-4" /> : <Sun className="size-4" />}
-        </button>
-      </div>
-
+    <aside
+      ref={asideRef}
+      style={{ width }}
+      className="shrink-0 flex flex-col border-r border-sidebar-border bg-sidebar/95 backdrop-blur-2xl select-none"
+    >
       <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5">
         {/* Filters */}
         <div>
@@ -350,7 +412,7 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm, theme, onToggl
               </ContextMenuContent>
             </ContextMenu>
 
-            {renderFolderTree(null)}
+            {renderFolderRows()}
           </nav>
         </div>
 
@@ -438,15 +500,6 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm, theme, onToggl
               {isLocalMode ? '本地模式（免登录）' : (session?.user.displayName ?? '未登录')}
             </span>
           </button>
-          <button
-            type="button"
-            title="模式与后端设置"
-            onClick={() => setSettingsOpen(true)}
-            className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors shrink-0"
-          >
-            <Link2 className="size-3.5" />
-            设置
-          </button>
           {!isLocalMode && (
             <button
               type="button"
@@ -461,7 +514,12 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm, theme, onToggl
       </div>
 
       <PersonalCenterDialog open={personalOpen} onOpenChange={setPersonalOpen} />
-      <ConnectionSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <ConnectionSettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        theme={theme}
+        onToggleTheme={onToggleTheme}
+      />
     </aside>
   );
 };

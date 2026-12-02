@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ArrowDown, ArrowUp, Star } from 'lucide-react';
+import { ArrowDown, ArrowUp } from 'lucide-react';
 import { cn } from 'cn';
 import {
   Table,
@@ -10,6 +10,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { FileGlyph } from '@/components/common/FileGlyph';
+import { StarToggle } from '@/components/common/StarToggle';
 import { NodeContextMenu } from '@/src/features/finder/FinderContextMenus';
 import type { FileManagerController } from '@/src/hooks/useFileManager';
 import type { SortField } from '@/src/types/fileSystem';
@@ -122,7 +123,7 @@ export const FinderListView: React.FC<FinderListViewProps> = ({ fm }) => {
                     fm.openNode(node);
                   }}
                   className={cn(
-                    'h-8 cursor-default select-none transition-colors',
+                    'group h-8 cursor-default select-none transition-colors',
                     selected
                       ? 'bg-[#007AFF]/12 dark:bg-[#0A84FF]/22 hover:bg-[#007AFF]/15'
                       : 'hover:bg-muted/50',
@@ -147,9 +148,15 @@ export const FinderListView: React.FC<FinderListViewProps> = ({ fm }) => {
                       >
                         {node.name}
                       </span>
-                      {node.isStarred && (
-                        <Star className="size-3.5 fill-[#FFCC00] text-[#FFCC00] shrink-0" />
-                      )}
+                      <StarToggle
+                        node={node}
+                        fm={fm}
+                        className={cn(
+                          '-mr-1 shrink-0',
+                          !node.isStarred &&
+                            'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                        )}
+                      />
                     </div>
                   </TableCell>
                   <TableCell className="py-1 text-xs text-muted-foreground font-mono tabular-nums whitespace-nowrap">

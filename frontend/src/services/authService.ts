@@ -54,6 +54,22 @@ class AuthService {
     return (import.meta.env.VITE_API_BASE_URL || configured || '').replace(/\/+$/, '');
   }
 
+  /** 获取用于局域网分享的地址：把 localhost/127.0.0.1 替换为后端报告的局域网 IP。 */
+  async getLanBaseUrl(): Promise<string> {
+    const base = this.getBaseUrl();
+    if (!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(base)) return base;
+    try {
+      const response = await fetch(`${base}/api/lan-address`);
+      if (!response.ok) return base;
+      const json = (await response.json()) as { data?: { address?: string } };
+      const address = json?.data?.address;
+      if (!address) return base;
+      return base.replace(/localhost|127\.0\.0\.1/i, address);
+    } catch {
+      return base;
+    }
+  }
+
   isConfigured(): boolean {
     const config = serviceRegistry.getConfig();
     return config.adapterMode === 'rest' && Boolean(this.getBaseUrl());
@@ -241,47 +257,86 @@ class AuthService {
     );
   }
 
-  /** 清空后端数据并重置本地/插件配置，随后重新加载页面 */
-  async resetAll(): Promise<void> {
+  /**
+   * 重置所有数据：先尽力清空后端，再无条件清空本地与插件的全部存储。
+   * 后端不可达或地址留空时，本地数据依然会被清空。
+   */
+  async resetAll(): Promise<{ backendCleared: boolean; backendError: string }> {
     const base = this.getBaseUrl();
-    if (!base) throw new Error('后端地址未配置');
-    const url = new URL(`${base}/api/v1/reset`);
-    const sharecode = serviceRegistry.getConfig().sharecode.trim();
-    if (sharecode) url.searchParams.set('sharecode', sharecode);
+    let backendCleared = false;
+    let backendError = '';
 
-    const headers = new Headers();
-    headers.set('X-Access-Mode', this.getAccessMode());
-    if (this.session?.token) headers.set('X-Auth-Token', this.session.token);
+    if (base) {
+      try {
+        const url = new URL(`${base}/api/v1/reset`);
+        const sharecode = serviceRegistry.getConfig().sharecode.trim();
+        if (sharecode) url.searchParams.set('sharecode', sharecode);
 
-    const response = await fetch(url.toString(), { method: 'POST', headers });
-    if (!response.ok) {
-      throw new Error((await response.text().catch(() => '')) || '重置失败');
+        const headers = new Headers();
+        headers.set('X-Access-Mode', this.getAccessMode());
+        if (this.session?.token) headers.set('X-Auth-Token', this.session.token);
+
+        const response = await fetch(url.toString(), { method: 'POST', headers });
+        if (response.ok) {
+          backendCleared = true;
+        } else {
+          backendError =
+            (await response.text().catch(() => '')) || `重置失败 (HTTP ${response.status})`;
+        }
+      } catch (error) {
+        backendError = error instanceof Error ? error.message : '无法连接后端服务';
+      }
     }
 
-    const keys = [
-      'finder_backend_config_v1',
-      'finder_auth_session_v1',
-      'finder_theme_mode',
-      'finder_view_mode_v1',
-      'finder_vfs_nodes_v3',
-      'finder_vfs_contents_v2',
-    ];
-    keys.forEach((key) => {
-      try {
-        localStorage.removeItem(key);
-      } catch {
-        // ignore
-      }
-    });
+    // 清空当前站点的全部 localStorage，避免遗漏任何缓存数据
+    try {
+      localStorage.clear();
+    } catch {
+      // ignore
+    }
 
     const chromeStorage = (
       globalThis as unknown as {
-        chrome?: { storage?: { local?: { remove?: (keys: string[]) => void } } };
+        chrome?: { storage?: { local?: { clear?: () => void } } };
       }
     ).chrome?.storage?.local;
-    chromeStorage?.remove?.(['finder_backend_config_v1', 'finder_auth_session_v1']);
+    try {
+      chromeStorage?.clear?.();
+    } catch {
+      // ignore
+    }
 
-    window.location.reload();
+    this.session = null;
+    this.notify();
+
+    return { backendCleared, backendError };
+  }
+
+  /** 仅清空后端文件数据，不改动本地连接配置。 */
+  async clearFiles(): Promise<{ cleared: boolean; error: string }> {
+    const base = this.getBaseUrl();
+    if (!base) return { cleared: false, error: '后端地址未配置' };
+    try {
+      const url = new URL(`${base}/api/v1/reset`);
+      const sharecode = serviceRegistry.getConfig().sharecode.trim();
+      if (sharecode) url.searchParams.set('sharecode', sharecode);
+      const headers = new Headers();
+      headers.set('X-Access-Mode', this.getAccessMode());
+      if (this.session?.token) headers.set('X-Auth-Token', this.session.token);
+      const response = await fetch(url.toString(), { method: 'POST', headers });
+      if (!response.ok) {
+        return {
+          cleared: false,
+          error: (await response.text().catch(() => '')) || `HTTP ${response.status}`,
+        };
+      }
+      return { cleared: true, error: '' };
+    } catch (error) {
+      return {
+        cleared: false,
+        error: error instanceof Error ? error.message : '无法连接后端服务',
+      };
+    }
   }
 
   private apply(session: AuthSession) {

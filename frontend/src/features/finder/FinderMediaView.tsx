@@ -1,7 +1,8 @@
 import * as React from 'react';
-import { ImageOff, Play, Star } from 'lucide-react';
+import { ImageOff, Play } from 'lucide-react';
 import { cn } from 'cn';
 import { FileGlyph } from '@/components/common/FileGlyph';
+import { StarToggle } from '@/components/common/StarToggle';
 import { NodeContextMenu } from '@/src/features/finder/FinderContextMenus';
 import { serviceRegistry } from '@/src/services/serviceRegistry';
 import type { FileManagerController } from '@/src/hooks/useFileManager';
@@ -12,14 +13,8 @@ interface FinderMediaViewProps {
   fm: FileManagerController;
 }
 
-const MEDIA_ITEM_STYLE: React.CSSProperties = {
-  breakInside: 'avoid',
-  marginBottom: 12,
-};
-
-const MASONRY_STYLE: React.CSSProperties = {
-  columnGap: 12,
-};
+const MASONRY_ROW_UNIT = 4;
+const MASONRY_GAP = 12;
 
 /** 媒体视图：瀑布流展示图片/视频（并保留文件夹用于导航），其余文件不展示 */
 export const FinderMediaView: React.FC<FinderMediaViewProps> = ({ fm }) => {
@@ -33,7 +28,7 @@ export const FinderMediaView: React.FC<FinderMediaViewProps> = ({ fm }) => {
     [fm.items]
   );
 
-  const columnWidth = Math.max(170, Math.round(fm.iconScale * 2.2));
+  const columnWidth = Math.max(140, Math.round(fm.iconScale * 2.2));
 
   if (mediaItems.length === 0) {
     return (
@@ -52,24 +47,73 @@ export const FinderMediaView: React.FC<FinderMediaViewProps> = ({ fm }) => {
       }}
     >
       <div
-        style={{ ...MASONRY_STYLE, columnWidth }}
+        style={{
+          display: 'grid',
+          gridTemplateColumns: `repeat(auto-fill, minmax(${columnWidth}px, 1fr))`,
+          gridAutoRows: `${MASONRY_ROW_UNIT}px`,
+          gridAutoFlow: 'dense',
+          columnGap: MASONRY_GAP,
+          rowGap: 0,
+        }}
         onClick={(e) => {
           if (e.target === e.currentTarget) fm.clearSelection();
         }}
       >
         {mediaItems.map((node) => (
-          <div key={node.id} style={MEDIA_ITEM_STYLE}>
-            <MediaTile
-              node={node}
-              fm={fm}
-              selected={fm.selectedIds.includes(node.id)}
-              isCut={
-                fm.clipboard?.mode === 'cut' && fm.clipboard.nodeIds.includes(node.id)
-              }
-            />
-          </div>
+          <MasonryItem
+            key={node.id}
+            node={node}
+            fm={fm}
+            selected={fm.selectedIds.includes(node.id)}
+            isCut={
+              fm.clipboard?.mode === 'cut' && fm.clipboard.nodeIds.includes(node.id)
+            }
+            rowUnit={MASONRY_ROW_UNIT}
+            gap={MASONRY_GAP}
+          />
         ))}
       </div>
+    </div>
+  );
+};
+
+interface MasonryItemProps {
+  node: FileNode;
+  fm: FileManagerController;
+  selected: boolean;
+  isCut: boolean;
+  rowUnit: number;
+  gap: number;
+}
+
+/** 按卡片实际高度计算跨行数，让瀑布流始终紧密填满每一列。 */
+const MasonryItem: React.FC<MasonryItemProps> = ({
+  node,
+  fm,
+  selected,
+  isCut,
+  rowUnit,
+  gap,
+}) => {
+  const wrapperRef = React.useRef<HTMLDivElement>(null);
+
+  React.useLayoutEffect(() => {
+    const wrapper = wrapperRef.current;
+    const content = wrapper?.firstElementChild;
+    if (!wrapper || !content) return;
+    const applySpan = () => {
+      const span = Math.max(1, Math.ceil((content.getBoundingClientRect().height + gap) / rowUnit));
+      wrapper.style.gridRowEnd = `span ${span}`;
+    };
+    applySpan();
+    const observer = new ResizeObserver(applySpan);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [rowUnit, gap]);
+
+  return (
+    <div ref={wrapperRef} style={{ minWidth: 0 }}>
+      <MediaTile node={node} fm={fm} selected={selected} isCut={isCut} />
     </div>
   );
 };
@@ -92,6 +136,7 @@ const MediaTile: React.FC<MediaTileProps> = ({ node, fm, selected, isCut }) => {
   const [visible, setVisible] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
+  const [dimensions, setDimensions] = React.useState<{ w: number; h: number } | null>(null);
   const [dragOver, setDragOver] = React.useState(false);
   const tileRef = React.useRef<HTMLDivElement>(null);
 
@@ -217,7 +262,13 @@ const MediaTile: React.FC<MediaTileProps> = ({ node, fm, selected, isCut }) => {
                   src={previewUrl}
                   alt={node.name}
                   loading="lazy"
-                  onLoad={() => setLoaded(true)}
+                  onLoad={(event) => {
+                    const image = event.currentTarget;
+                    setLoaded(true);
+                    if (image.naturalWidth && image.naturalHeight) {
+                      setDimensions({ w: image.naturalWidth, h: image.naturalHeight });
+                    }
+                  }}
                   onError={() => setFailed(true)}
                   className={cn(
                     'w-full block bg-muted',
@@ -245,6 +296,11 @@ const MediaTile: React.FC<MediaTileProps> = ({ node, fm, selected, isCut }) => {
                   </span>
                 </span>
               )}
+              {loaded && capability === 'image' && dimensions && (
+                <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white backdrop-blur-sm">
+                  {dimensions.w} × {dimensions.h}
+                </span>
+              )}
             </div>
           )
         ) : (
@@ -264,9 +320,14 @@ const MediaTile: React.FC<MediaTileProps> = ({ node, fm, selected, isCut }) => {
           </div>
         )}
 
-        {node.isStarred && (
-          <Star className="absolute top-2 right-2 size-3.5 fill-[#FFCC00] text-[#FFCC00] drop-shadow" />
-        )}
+        <StarToggle
+          node={node}
+          fm={fm}
+          className={cn(
+            'absolute top-1.5 right-1.5 z-10 bg-background/70 backdrop-blur-sm',
+            !node.isStarred && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+          )}
+        />
 
         {isFolder ? (
           <div className="px-2.5 py-2 text-center">

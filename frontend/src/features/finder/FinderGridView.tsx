@@ -1,7 +1,7 @@
 import * as React from 'react';
-import { Star } from 'lucide-react';
 import { cn } from 'cn';
 import { FileGlyph } from '@/components/common/FileGlyph';
+import { StarToggle } from '@/components/common/StarToggle';
 import { NodeContextMenu } from '@/src/features/finder/FinderContextMenus';
 import type { FileManagerController } from '@/src/hooks/useFileManager';
 import type { FileNode } from '@/src/types/fileSystem';
@@ -50,7 +50,7 @@ export const FinderGridView: React.FC<FinderGridViewProps> = ({ fm }) => {
     }
   };
 
-  const colWidth = Math.max(96, fm.iconScale + 24);
+  const colWidth = Math.max(80, fm.iconScale + 24);
   const glyphSize = fm.iconScale >= 104 ? 'xl' : 'lg';
 
   return (
@@ -111,9 +111,14 @@ export const FinderGridView: React.FC<FinderGridViewProps> = ({ fm }) => {
                 isCut && 'opacity-50'
               )}
             >
-              {node.isStarred && (
-                <Star className="absolute top-2 right-2 size-3.5 fill-[#FFCC00] text-[#FFCC00]" />
-              )}
+              <StarToggle
+                node={node}
+                fm={fm}
+                className={cn(
+                  'absolute top-1.5 right-1.5 z-10 bg-background/70 backdrop-blur-sm',
+                  !node.isStarred && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                )}
+              />
 
               <div
                 className="flex items-center justify-center mb-1 transition-transform duration-150 group-hover:scale-[1.03]"

@@ -2,12 +2,10 @@ import * as React from 'react';
 import {
   FolderOpen,
   HardDrive,
-  Link2,
   Loader2,
   LockKeyhole,
-  Moon,
   Server,
-  Sun,
+  Settings2,
   UserRound,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -120,20 +118,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ theme, onToggleTheme }) 
           size="icon"
           onClick={() => setConnectionOpen(true)}
           className="rounded-full bg-background/60 backdrop-blur-xl"
-          title="配置后端连接"
-          aria-label="配置后端连接"
+          title="设置"
+          aria-label="设置"
         >
-          <Link2 className="size-4" />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          onClick={onToggleTheme}
-          className="rounded-full bg-background/60 backdrop-blur-xl"
-          aria-label="切换主题"
-        >
-          {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
+          <Settings2 className="size-4" />
         </Button>
       </div>
 
@@ -152,18 +140,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ theme, onToggleTheme }) 
 
             {configured ? (
               <>
-                <button
-                  type="button"
-                  onClick={() => setConnectionOpen(true)}
-                  className="mt-4 w-full flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2 text-left transition-colors hover:bg-muted/70"
-                  title="修改后端连接"
+                <div
+                  className="mt-4 w-full flex items-center gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2 text-left"
+                  title="后端地址"
                 >
-                  <span className="flex items-center gap-1.5 min-w-0 text-[11px] font-mono text-muted-foreground">
-                    <Server className="size-3.5 shrink-0 text-[#007AFF]" />
-                    <span className="truncate">{authService.getBaseUrl()}</span>
+                  <Server className="size-3.5 shrink-0 text-[#007AFF]" />
+                  <span className="truncate text-[11px] font-mono text-muted-foreground">
+                    {authService.getBaseUrl()}
                   </span>
-                  <span className="shrink-0 text-[11px] text-[#007AFF]">修改</span>
-                </button>
+                </div>
 
                 <div className="mt-5 grid grid-cols-2 gap-1 rounded-xl bg-muted p-1">
                   {(
@@ -267,12 +252,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ theme, onToggleTheme }) 
                 </p>
                 <Button
                   type="button"
+                  variant="outline"
                   size="sm"
-                  className="mt-4 bg-[#007AFF] hover:bg-[#0071E3] text-white"
-                  onClick={() => setConnectionOpen(true)}
+                  className="mt-4"
+                  onClick={() => window.location.reload()}
                 >
-                  <Link2 className="size-3.5" />
-                  配置后端地址
+                  重新检测
                 </Button>
               </div>
             )}
@@ -280,7 +265,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ theme, onToggleTheme }) 
         </div>
       </div>
 
-      <ConnectionSettingsDialog open={connectionOpen} onOpenChange={setConnectionOpen} />
+      <ConnectionSettingsDialog
+        open={connectionOpen}
+        onOpenChange={setConnectionOpen}
+        theme={theme}
+        onToggleTheme={onToggleTheme}
+      />
     </div>
   );
 };

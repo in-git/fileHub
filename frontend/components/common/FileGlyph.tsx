@@ -43,6 +43,7 @@ export const FileGlyph: React.FC<FileGlyphProps> = ({
 }) => {
   const ext = (extension || getExtension(name)).toLowerCase();
   const boxClass = SIZE_MAP[size];
+  const [dimensions, setDimensions] = React.useState<{ w: number; h: number } | null>(null);
 
   if (kind === 'folder') {
     return (
@@ -101,8 +102,19 @@ export const FileGlyph: React.FC<FileGlyphProps> = ({
           src={thumbnailUrl}
           alt={name}
           referrerPolicy="no-referrer"
+          onLoad={(event) => {
+            const image = event.currentTarget;
+            if (image.naturalWidth && image.naturalHeight) {
+              setDimensions({ w: image.naturalWidth, h: image.naturalHeight });
+            }
+          }}
           className="h-full w-full object-cover"
         />
+        {dimensions && (
+          <span className="pointer-events-none absolute left-0.5 top-0.5 rounded bg-black/60 px-1 text-[9px] font-medium tabular-nums text-white">
+            {dimensions.w}×{dimensions.h}
+          </span>
+        )}
       </div>
     );
   }

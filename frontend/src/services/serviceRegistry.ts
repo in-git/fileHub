@@ -17,7 +17,7 @@ const DEFAULT_CONFIG: BackendConfig = {
   timeoutMs: 15000,
 };
 
-/** 兼容旧配置：拆出 sharecode、迁移旧端口、默认本地模式 */
+/** 兼容旧配置：强制使用 REST 后端、拆出 sharecode、迁移旧端口、默认本地模式 */
 function normalizeConfig(config: BackendConfig): BackendConfig {
   const legacyBase = config.baseUrl || '';
   const migratedBase = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]):8080(\/|$)/i.test(legacyBase)
@@ -25,8 +25,10 @@ function normalizeConfig(config: BackendConfig): BackendConfig {
     : legacyBase;
   const normalized: BackendConfig = {
     ...config,
+    adapterMode: 'rest',
     accessMode: config.accessMode === 'account' ? 'account' : 'local',
-    baseUrl: migratedBase || DEFAULT_API_BASE,
+    // 允许用户显式留空后端地址（同源 / 后续再配置），不要强制回填默认地址
+    baseUrl: migratedBase,
   };
   try {
     const url = new URL(normalized.baseUrl);
@@ -105,6 +107,19 @@ class ServiceRegistry {
     } catch {
       // ignore
     }
+    this.httpClient.updateConfig(this.config);
+    this.notify();
+    this.notifyConfig();
+  }
+
+  /** 恢复默认连接配置，不影响后端文件数据。 */
+  resetConfig() {
+    try {
+      localStorage.removeItem(CONFIG_KEY);
+    } catch {
+      // ignore
+    }
+    this.config = { ...DEFAULT_CONFIG };
     this.httpClient.updateConfig(this.config);
     this.notify();
     this.notifyConfig();
