@@ -14,6 +14,7 @@ import { FinderMediaView } from '@/src/features/finder/FinderMediaView';
 import { FinderDialogs } from '@/src/features/finder/FinderDialogs';
 import { UploadQueueDock } from '@/src/features/finder/UploadQueueDock';
 import { QuickLookModal } from '@/src/features/preview/QuickLookModal';
+import { isTauriDesktop } from '@/src/utils/tauriWindow';
 
 interface FinderWorkspaceProps {
   theme: ThemeMode;
@@ -184,7 +185,11 @@ export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
   };
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex bg-background text-foreground">
+    <div
+      className={`h-screen w-screen overflow-hidden flex bg-background text-foreground ${
+        isTauriDesktop() ? 'pt-7' : ''
+      }`}
+    >
       <input
         ref={fileInputRef}
         type="file"

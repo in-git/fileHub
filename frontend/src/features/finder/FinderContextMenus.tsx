@@ -19,6 +19,7 @@ import {
   List,
   Images,
   Pencil,
+  QrCode,
   RefreshCw,
   RotateCcw,
   Scissors,
@@ -206,6 +207,15 @@ export const NodeContextMenu: React.FC<NodeContextMenuProps> = ({ node, fm, chil
               <Download className="size-4" />
               下载到本地
             </ContextMenuItem>
+
+            {single && single.kind === 'file' && (
+              <ContextMenuItem
+                onClick={() => fm.setDialogs((d) => ({ ...d, shareNode: single }))}
+              >
+                <QrCode className="size-4" />
+                扫码分享
+              </ContextMenuItem>
+            )}
 
             {single && (
               <ContextMenuItem onClick={() => fm.setDialogs((d) => ({ ...d, infoNode: single }))}>

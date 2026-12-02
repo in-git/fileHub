@@ -13,6 +13,15 @@ import {
 const NONCE_TTL_MS = 5 * 60 * 1000;
 const nonces = new Map<string, number>();
 
+/**
+ * 访问模式由客户端通过 X-Access-Mode 头声明：
+ * - local：免登录，使用默认本地用户
+ * - account：必须携带有效 Token，否则拒绝访问
+ */
+export function readAccessMode(req: Request): 'local' | 'account' {
+  return (req.header('x-access-mode') || '').trim() === 'account' ? 'account' : 'local';
+}
+
 interface Sm2Keys {
   publicKey: string;
   privateKey: string;
@@ -59,6 +68,23 @@ function signToken(user: UserRow): string {
   return jwt.sign({ sub: user.id, username: user.username }, getJwtSecret(), {
     expiresIn: '7d',
   });
+}
+
+/** 文件分享专用 Token，7 天内有效，不能当作登录 Token 使用 */
+export function createShareToken(userId: string, nodeId: string): string {
+  return jwt.sign({ sub: userId, nodeId, typ: 'share' }, getJwtSecret(), {
+    expiresIn: '7d',
+  });
+}
+
+export function verifyShareToken(token: string): { userId: string; nodeId: string } | null {
+  try {
+    const payload = jwt.verify(token, getJwtSecret()) as jwt.JwtPayload;
+    if (payload.typ !== 'share' || !payload.sub || !payload.nodeId) return null;
+    return { userId: String(payload.sub), nodeId: String(payload.nodeId) };
+  } catch {
+    return null;
+  }
 }
 
 function ok(res: Response, data: unknown, status = 200) {
@@ -133,18 +159,6 @@ function findUserByName(username: string): UserRow | undefined {
     | undefined;
 }
 
-const SEED_FOLDERS = ['桌面', '文稿', '图片资产'];
-
-function seedUserSpace(userId: string) {
-  ensureUserStorage(userId);
-  const now = new Date().toISOString();
-  const insert = db.prepare(
-    `INSERT INTO nodes (id, user_id, parent_id, name, kind, mime_type, size, created_at, updated_at)
-     VALUES (?, ?, NULL, ?, 'folder', 'inode/directory', 0, ?, ?)`
-  );
-  SEED_FOLDERS.forEach((name) => insert.run(crypto.randomUUID(), userId, name, now, now));
-}
-
 const DEFAULT_USERNAME = 'local_user';
 
 /**
@@ -168,7 +182,7 @@ export function ensureDefaultUser(): UserRow {
      VALUES (?, ?, ?, ?, ?, ?)`
   ).run(row.id, row.username, row.display_name, row.password_hash, row.password_salt, row.created_at);
 
-  seedUserSpace(row.id);
+  ensureUserStorage(row.id);
   return row;
 }
 
@@ -189,10 +203,15 @@ function readToken(req: Request): string {
  * 优先使用 Bearer Token 对应的用户；未登录时回退到默认用户。
  */
 export function requireOwner(req: Request, res: Response, next: NextFunction) {
+  if (readAccessMode(req) === 'account') {
+    requireAuth(req, res, next);
+    return;
+  }
   const token = readToken(req);
   if (token) {
     try {
       const payload = jwt.verify(token, getJwtSecret()) as jwt.JwtPayload;
+      if (payload.typ === 'share') throw new Error('share token');
       const user = db.prepare('SELECT * FROM users WHERE id = ?').get(String(payload.sub)) as
         | UserRow
         | undefined;
@@ -252,7 +271,7 @@ authRouter.post('/register', (req, res) => {
      VALUES (?, ?, ?, ?, ?, ?)`
   ).run(row.id, row.username, row.display_name, row.password_hash, row.password_salt, row.created_at);
 
-  seedUserSpace(row.id);
+  ensureUserStorage(row.id);
   ok(res, { token: signToken(row), user: publicUser(row) }, 201);
 });
 
@@ -285,6 +304,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
 
   try {
     const payload = jwt.verify(token, getJwtSecret()) as jwt.JwtPayload;
+    if (payload.typ === 'share') throw new Error('share token');
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(String(payload.sub)) as
       | UserRow
       | undefined;

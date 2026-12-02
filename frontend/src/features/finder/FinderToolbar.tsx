@@ -65,7 +65,7 @@ export const FinderToolbar: React.FC<FinderToolbarProps> = ({ fm, onTriggerUploa
   const isTrash = fm.currentLocation.special === 'trash';
 
   return (
-    <header className="h-12 px-3 sm:px-4 flex items-center justify-between gap-3 border-b border-border bg-background/85 backdrop-blur-xl shrink-0">
+    <header className="h-12 px-3 sm:px-4 flex items-center justify-between gap-3 border-b border-border bg-[#fbfbfd] dark:bg-[#2c2c2e] backdrop-blur-xl shrink-0">
       {/* Left: Navigation History & Breadcrumb */}
       <div className="flex items-center gap-2 min-w-0 flex-1">
         <div className="flex items-center gap-0.5 shrink-0">
@@ -309,12 +309,6 @@ export const FinderToolbar: React.FC<FinderToolbarProps> = ({ fm, onTriggerUploa
           )}
         </div>
 
-        {/* macOS Traffic Light Chrome */}
-        <div className="flex items-center gap-2 shrink-0 pl-1">
-          <span className="size-3 rounded-full bg-[#FF5F56] ring-1 ring-black/10" />
-          <span className="size-3 rounded-full bg-[#FFBD2E] ring-1 ring-black/10" />
-          <span className="size-3 rounded-full bg-[#27C93F] ring-1 ring-black/10" />
-        </div>
       </div>
     </header>
   );

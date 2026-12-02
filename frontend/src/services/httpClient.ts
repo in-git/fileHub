@@ -61,6 +61,7 @@ export class HttpClient {
       'Content-Type': 'application/json',
       ...extra,
     };
+    headers['X-Access-Mode'] = this.config.accessMode;
     if (this.config.authToken.trim()) {
       headers['X-Auth-Token'] = this.config.authToken.trim();
     }

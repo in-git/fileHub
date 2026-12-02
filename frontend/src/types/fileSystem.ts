@@ -74,6 +74,8 @@ export type SpecialFolderId =
 
 export interface BackendConfig {
   adapterMode: 'local' | 'rest';
+  /** 访问模式：local 免登录；account 需账号密码登录 */
+  accessMode: 'local' | 'account';
   baseUrl: string;
   /** 网关访问码，非空时会以 ?sharecode=... 附加到每个请求 */
   sharecode: string;

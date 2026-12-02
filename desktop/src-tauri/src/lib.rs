@@ -1,4 +1,113 @@
 use serde::Deserialize;
+use std::net::{SocketAddr, TcpStream};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::Manager;
+
+const BACKEND_PORT: u16 = 51837;
+
+struct BackendProcess(Mutex<Option<Child>>);
+
+fn log_backend(data_dir: &PathBuf, message: &str) {
+    use std::io::Write;
+    let line = format!("{message}\n");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data_dir.join("backend-launch.log"))
+    {
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
+/// 去掉 Windows 扩展路径前缀，避免把 \\?\E:\... 传给 Node 时被错误解析。
+fn plain_path(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy().to_string();
+    PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text))
+}
+
+fn backend_port_open() -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], BACKEND_PORT));
+    TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
+}
+
+fn spawn_backend(app: &tauri::AppHandle) -> std::io::Result<Option<Child>> {
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| std::io::Error::other(error.to_string()))?
+        .join("filehub-data");
+    std::fs::create_dir_all(&data_dir)?;
+
+    if backend_port_open() {
+        log_backend(&data_dir, "port already open; skip embedded backend");
+        return Ok(None);
+    }
+
+    let (node, entry) = if cfg!(debug_assertions) {
+        (
+            PathBuf::from("node"),
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../backend/dist/index.js"),
+        )
+    } else {
+        let resources = app
+            .path()
+            .resource_dir()
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        (
+            plain_path(resources.join("resources/runtime/node.exe")),
+            plain_path(resources.join("resources/backend/dist/index.js")),
+        )
+    };
+
+    log_backend(&data_dir, &format!("spawning node={:?} entry={:?}", node, entry));
+    let log_path = data_dir.join("backend-stderr.log");
+    let stderr_file = std::fs::File::create(&log_path)?;
+    let working_dir = entry
+        .parent()
+        .and_then(|dir| dir.parent())
+        .map(|dir| dir.to_path_buf());
+
+    let mut command = Command::new(&node);
+    command
+        .arg(&entry)
+        .env("PORT", BACKEND_PORT.to_string())
+        .env("DATA_DIR", &data_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(std::fs::File::create(data_dir.join("backend-stdout.log"))?))
+        .stderr(Stdio::from(stderr_file));
+    if let Some(dir) = working_dir {
+        command.current_dir(dir);
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+
+    let child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            log_backend(&data_dir, &format!("spawn failed: {error}"));
+            return Err(error);
+        }
+    };
+    log_backend(&data_dir, &format!("spawned pid={}", child.id()));
+    for _ in 0..100 {
+        if backend_port_open() {
+            log_backend(&data_dir, "backend port ready");
+            return Ok(Some(child));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    let stderr = std::fs::read_to_string(&log_path).unwrap_or_default();
+    log_backend(&data_dir, &format!("backend timeout; stderr={}", stderr.trim()));
+    Ok(Some(child))
+}
 
 #[derive(Deserialize)]
 struct DragFile {
@@ -112,8 +221,26 @@ fn start_file_drag(files: Vec<DragFile>) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        .setup(|app| {
+            let child = spawn_backend(app.handle())?;
+            app.manage(BackendProcess(Mutex::new(child)));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![start_file_drag])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app: &tauri::AppHandle, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            if let Some(state) = app.try_state::<BackendProcess>() {
+                if let Ok(mut guard) = state.0.lock() {
+                    if let Some(child) = guard.as_mut() {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
+                }
+            }
+        }
+    });
 }

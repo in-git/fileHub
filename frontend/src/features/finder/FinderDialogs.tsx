@@ -27,6 +27,7 @@ import {
 } from '@/components/ui/select';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { FileGlyph } from '@/components/common/FileGlyph';
+import { ShareQrDialog } from '@/src/features/finder/ShareQrDialog';
 import type { FileManagerController } from '@/src/hooks/useFileManager';
 import { serviceRegistry } from '@/src/services/serviceRegistry';
 import { formatBytes, formatFinderDate, getHumanKindLabel } from '@/src/utils/formatters';
@@ -575,6 +576,11 @@ export const FinderDialogs: React.FC<FinderDialogsProps> = ({ fm }) => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ShareQrDialog
+        node={fm.dialogs.shareNode}
+        onClose={() => fm.setDialogs((d) => ({ ...d, shareNode: null }))}
+      />
 
       {/* 7. Empty Trash Confirm */}
       <ConfirmDialog

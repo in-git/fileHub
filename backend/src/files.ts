@@ -5,6 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
 import AdmZip from 'adm-zip';
+import { createShareToken } from './auth';
 import {
   db,
   ensureUserStorage,
@@ -415,6 +416,33 @@ const upload = multer({
 });
 
 export const filesRouter = Router();
+
+/** 生成文件扫码分享 Token，7 天内有效。 */
+filesRouter.post(
+  '/files/:id/share-token',
+  handle((req, res) => {
+    const user = currentUser(res);
+    const row = getNode(user.id, req.params.id);
+    if (!row || row.kind !== 'file') {
+      fail(res, 404, '文件不存在');
+      return;
+    }
+    ok(res, { token: createShareToken(user.id, row.id), expiresIn: 7 * 24 * 60 * 60 });
+  })
+);
+
+/** 一键重置：清空当前用户的所有文件、文件夹与存储内容，并恢复空数据状态。 */
+filesRouter.post(
+  '/reset',
+  handle((_req, res) => {
+    const user = currentUser(res);
+    const userStorage = path.join(STORAGE_DIR, user.id);
+    if (fs.existsSync(userStorage)) fs.rmSync(userStorage, { recursive: true, force: true });
+    db.prepare('DELETE FROM nodes WHERE user_id = ?').run(user.id);
+    ensureUserStorage(user.id);
+    ok(res, { success: true });
+  })
+);
 
 filesRouter.get(
   '/files',

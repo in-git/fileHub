@@ -9,4 +9,6 @@ coverage/
 !.env.example
 backend/data/
 extension/background.zip
+desktop/src-tauri/resources/
+release/
 public/

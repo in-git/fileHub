@@ -37,6 +37,7 @@ export interface DialogState {
   renameNode: FileNode | null;
   transferModal: { mode: 'move' | 'copy'; nodes: FileNode[] } | null;
   infoNode: FileNode | null;
+  shareNode: FileNode | null;
   previewNode: FileNode | null;
   previewInitialTab?: 'preview' | 'edit' | 'split';
   storageOpen: boolean;
@@ -114,6 +115,7 @@ export function useFileManager() {
     renameNode: null,
     transferModal: null,
     infoNode: null,
+    shareNode: null,
     previewNode: null,
     storageOpen: false,
     confirmEmptyTrash: false,

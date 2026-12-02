@@ -9,6 +9,7 @@ import {
   FolderPlus,
   HardDrive,
   Image as ImageIcon,
+  Link2,
   LogOut,
   Monitor,
   Moon,
@@ -29,6 +30,7 @@ import {
 import type { FileManagerController } from '@/src/hooks/useFileManager';
 import type { ThemeMode } from '@/src/hooks/useTheme';
 import { PersonalCenterDialog } from '@/src/features/auth/PersonalCenterDialog';
+import { ConnectionSettingsDialog } from '@/src/features/finder/ConnectionSettingsDialog';
 import { authService } from '@/src/services/authService';
 import type { FileNode } from '@/src/types/fileSystem';
 import { formatBytes } from '@/src/utils/formatters';
@@ -132,8 +134,11 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm, theme, onToggl
     });
 
   const session = authService.getSession();
+  const isLocalMode = authService.getAccessMode() === 'local';
   const [personalOpen, setPersonalOpen] = React.useState(false);
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [, forceUpdate] = React.useReducer((x) => x + 1, 0);
+
   React.useEffect(() => authService.subscribe(forceUpdate), []);
   const usagePct = Math.min(
     100,
@@ -264,9 +269,6 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm, theme, onToggl
         >
           {theme === 'light' ? <Moon className="size-4" /> : <Sun className="size-4" />}
         </button>
-        <span className="font-heading text-xs font-semibold tracking-tight text-muted-foreground">
-          访达 · Finder
-        </span>
       </div>
 
       <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5">
@@ -425,29 +427,41 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({ fm, theme, onToggl
         <div className="flex items-center justify-between gap-2 px-1.5">
           <button
             type="button"
-            title="个人中心"
-            onClick={() => setPersonalOpen(true)}
+            title={isLocalMode ? '本地模式（免登录）' : '个人中心'}
+            onClick={() => (isLocalMode ? setSettingsOpen(true) : setPersonalOpen(true))}
             className="flex-1 min-w-0 flex items-center gap-2 px-1 py-0.5 -mx-1 rounded-lg hover:bg-sidebar-accent/70 transition-colors text-left"
           >
             <div className="size-6 rounded-full bg-[#007AFF]/12 flex items-center justify-center shrink-0">
               <UserRound className="size-3.5 text-[#007AFF]" />
             </div>
             <span className="truncate text-[11px] text-foreground/80">
-              {session?.user.displayName ?? '未登录'}
+              {isLocalMode ? '本地模式（免登录）' : (session?.user.displayName ?? '未登录')}
             </span>
           </button>
           <button
             type="button"
-            onClick={() => authService.logout()}
-            className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-destructive transition-colors shrink-0"
+            title="模式与后端设置"
+            onClick={() => setSettingsOpen(true)}
+            className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors shrink-0"
           >
-            <LogOut className="size-3.5" />
-            退出
+            <Link2 className="size-3.5" />
+            设置
           </button>
+          {!isLocalMode && (
+            <button
+              type="button"
+              onClick={() => authService.logout()}
+              className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-destructive transition-colors shrink-0"
+            >
+              <LogOut className="size-3.5" />
+              退出
+            </button>
+          )}
         </div>
       </div>
 
       <PersonalCenterDialog open={personalOpen} onOpenChange={setPersonalOpen} />
+      <ConnectionSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
     </aside>
   );
 };

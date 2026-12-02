@@ -3,15 +3,17 @@ import type {FileNode} from '@/src/types/fileSystem';
 export const CONFIG_KEY = 'finder_backend_config_v1';
 export const SESSION_KEY = 'finder_auth_session_v1';
 
-const DEFAULT_API_BASE = 'http://localhost:8080';
+const DEFAULT_API_BASE = 'http://localhost:51837';
 
 export interface ApiContext {
   token: string;
+  accessMode: 'local' | 'account';
   apiBase: string;
   sharecode: string;
 }
 
 interface StoredConfig {
+  accessMode?: 'local' | 'account';
   baseUrl?: string;
   sharecode?: string;
 }
@@ -59,16 +61,21 @@ function readStoredItems(): Promise<Record<string, unknown>> {
   });
 }
 
-/** 读取扩展同步过来的后端地址与登录 Token，未登录时返回 null。 */
+/**
+ * 读取扩展同步过来的后端地址与登录 Token。
+ * 本地模式无需 Token；账号模式未登录时返回 null。
+ */
 export async function loadApiContext(): Promise<ApiContext | null> {
   const items = await readStoredItems();
   const session = (items[SESSION_KEY] ?? readLocal(SESSION_KEY)) as StoredSession | null;
   const config = (items[CONFIG_KEY] ?? readLocal(CONFIG_KEY)) as StoredConfig | null;
-  const token = session?.token?.trim();
-  if (!token) return null;
+  const token = session?.token?.trim() || '';
+  const accessMode = config?.accessMode === 'account' ? 'account' : 'local';
+  if (accessMode === 'account' && !token) return null;
 
   return {
     token,
+    accessMode,
     apiBase: (config?.baseUrl || DEFAULT_API_BASE).replace(/\/+$/, ''),
     sharecode: (config?.sharecode || '').trim(),
   };
@@ -81,9 +88,9 @@ export function fileUrl(ctx: ApiContext, path: string): string {
 }
 
 function authHeaders(ctx: ApiContext): Record<string, string> {
-  return {
-    'X-Auth-Token': ctx.token,
-  };
+  const headers: Record<string, string> = {'X-Access-Mode': ctx.accessMode};
+  if (ctx.token) headers['X-Auth-Token'] = ctx.token;
+  return headers;
 }
 
 async function request<T>(ctx: ApiContext, path: string, init?: RequestInit): Promise<T> {
@@ -119,7 +126,8 @@ export function uploadFile(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', fileUrl(ctx, '/api/v1/files/upload'));
-    xhr.setRequestHeader('X-Auth-Token', ctx.token);
+    xhr.setRequestHeader('X-Access-Mode', ctx.accessMode);
+    if (ctx.token) xhr.setRequestHeader('X-Auth-Token', ctx.token);
 
     const form = new FormData();
     form.append('parentId', parentId ?? 'root');

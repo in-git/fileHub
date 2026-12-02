@@ -1,6 +1,7 @@
 import * as React from 'react';
 import {
   FolderOpen,
+  HardDrive,
   Link2,
   Loader2,
   LockKeyhole,
@@ -19,6 +20,7 @@ import { authService } from '@/src/services/authService';
 import { serviceRegistry } from '@/src/services/serviceRegistry';
 import { ConnectionSettingsDialog } from '@/src/features/finder/ConnectionSettingsDialog';
 import type { ThemeMode } from '@/src/hooks/useTheme';
+import { isTauriDesktop } from '@/src/utils/tauriWindow';
 
 interface AuthScreenProps {
   theme: ThemeMode;
@@ -85,7 +87,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ theme, onToggleTheme }) 
   };
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden flex items-center justify-center bg-background">
+    <div
+      className={`relative h-screen w-screen overflow-hidden flex items-center justify-center bg-background ${
+        isTauriDesktop() ? 'pt-7' : ''
+      }`}
+    >
       <img
         src={wallpaper}
         alt=""
@@ -93,7 +99,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ theme, onToggleTheme }) 
       />
       <div className="absolute inset-0 bg-gradient-to-b from-background/30 via-background/60 to-background/95" />
 
-      <div className="absolute top-5 right-5 flex items-center gap-2">
+      <div className="absolute top-10 right-5 flex items-center gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            authService.switchAccessMode('local');
+            toast.success('已切换到本地模式，无需登录');
+          }}
+          className="gap-1.5 rounded-full bg-background/60 px-3 backdrop-blur-xl"
+          title="切换到免登录的本地模式"
+        >
+          <HardDrive className="size-4" />
+          本地模式
+        </Button>
         <Button
           type="button"
           variant="ghost"
@@ -119,19 +139,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ theme, onToggleTheme }) 
 
       <div className="relative w-full max-w-[420px] px-5">
         <div className="rounded-[28px] border border-border bg-card/80 backdrop-blur-2xl shadow-[0_24px_80px_rgba(0,0,0,0.18)] overflow-hidden">
-          <div className="flex items-center gap-2 px-7 pt-6">
-            <span className="size-3 rounded-full bg-[#FF5F56] ring-1 ring-black/10" />
-            <span className="size-3 rounded-full bg-[#FFBD2E] ring-1 ring-black/10" />
-            <span className="size-3 rounded-full bg-[#27C93F] ring-1 ring-black/10" />
-          </div>
-
-          <div className="px-7 pt-5 pb-6">
+          <div className="px-7 pt-7 pb-6">
             <div className="flex items-center gap-3">
               <div className="size-11 rounded-2xl bg-[#007AFF] flex items-center justify-center shadow-lg shadow-[#007AFF]/25">
                 <FolderOpen className="size-6 text-white" />
               </div>
               <div>
                 <h1 className="font-heading text-xl font-semibold tracking-tight">文龙多通网盘</h1>
+                <p className="text-[11px] text-muted-foreground">账号模式 · 请登录或创建账号</p>
               </div>
             </div>
 

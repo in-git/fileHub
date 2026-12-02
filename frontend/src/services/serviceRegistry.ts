@@ -6,28 +6,40 @@ import type { ApiRequestLog, BackendConfig } from '@/src/types/fileSystem';
 
 const CONFIG_KEY = 'finder_backend_config_v1';
 
+export const DEFAULT_API_BASE = 'http://localhost:51837';
+
 const DEFAULT_CONFIG: BackendConfig = {
-  adapterMode: import.meta.env.VITE_API_BASE_URL ? 'rest' : 'local',
-  baseUrl: import.meta.env.VITE_API_BASE_URL || '',
+  adapterMode: 'rest',
+  accessMode: 'local',
+  baseUrl: import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE,
   sharecode: '',
   authToken: '',
   timeoutMs: 15000,
 };
 
-/** 兼容旧配置：baseUrl 中带 ?sharecode=... 时拆出来，避免路径拼接错误 */
+/** 兼容旧配置：拆出 sharecode、迁移旧端口、默认本地模式 */
 function normalizeConfig(config: BackendConfig): BackendConfig {
+  const legacyBase = config.baseUrl || '';
+  const migratedBase = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]):8080(\/|$)/i.test(legacyBase)
+    ? legacyBase.replace(':8080', ':51837')
+    : legacyBase;
+  const normalized: BackendConfig = {
+    ...config,
+    accessMode: config.accessMode === 'account' ? 'account' : 'local',
+    baseUrl: migratedBase || DEFAULT_API_BASE,
+  };
   try {
-    const url = new URL(config.baseUrl);
-    const code = url.searchParams.get('sharecode') || config.sharecode;
+    const url = new URL(normalized.baseUrl);
+    const code = url.searchParams.get('sharecode') || normalized.sharecode;
     url.search = '';
     url.hash = '';
     return {
-      ...config,
+      ...normalized,
       baseUrl: url.toString().replace(/\/+$/, ''),
       sharecode: code.trim(),
     };
   } catch {
-    return config;
+    return normalized;
   }
 }
 
@@ -104,6 +116,7 @@ class ServiceRegistry {
     const current = this.config;
     if (
       next.adapterMode === current.adapterMode &&
+      next.accessMode === current.accessMode &&
       next.baseUrl === current.baseUrl &&
       next.sharecode === current.sharecode &&
       next.authToken === current.authToken &&

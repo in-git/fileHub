@@ -41,6 +41,14 @@ class AuthService {
     return this.session;
   }
 
+  getAccessMode(): 'local' | 'account' {
+    return serviceRegistry.getConfig().accessMode === 'account' ? 'account' : 'local';
+  }
+
+  isLoginRequired(): boolean {
+    return this.getAccessMode() === 'account';
+  }
+
   getBaseUrl(): string {
     const configured = serviceRegistry.getConfig().baseUrl;
     return (import.meta.env.VITE_API_BASE_URL || configured || '').replace(/\/+$/, '');
@@ -74,6 +82,7 @@ class AuthService {
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
     let response: Response;
     const headers = new Headers(init?.headers);
+    headers.set('X-Access-Mode', this.getAccessMode());
     if (this.session?.token) {
       // 部分网关会覆盖 Authorization，因此额外带上自定义头
       headers.set('X-Auth-Token', this.session.token);
@@ -166,18 +175,34 @@ class AuthService {
   }
 
   syncRegistry() {
-    if (!this.session) return;
     const baseUrl = this.getBaseUrl();
     if (!baseUrl) return;
-    serviceRegistry.updateConfig({
-      adapterMode: 'rest',
-      baseUrl,
-      authToken: this.session.token,
-    });
+    const useToken = this.isLoginRequired() && Boolean(this.session);
+    const authToken = useToken ? this.session!.token : '';
+    const config = serviceRegistry.getConfig();
+    if (
+      config.adapterMode === 'rest' &&
+      config.baseUrl === baseUrl &&
+      config.authToken === authToken
+    ) {
+      return;
+    }
+    serviceRegistry.updateConfig({ adapterMode: 'rest', baseUrl, authToken });
+  }
+
+  /** 本地模式清除登录态，账号模式由登录界面完成登录 */
+  switchAccessMode(mode: 'local' | 'account') {
+    if (mode === 'local') {
+      this.logout();
+      serviceRegistry.updateConfig({ accessMode: 'local', authToken: '' });
+    } else {
+      serviceRegistry.updateConfig({ accessMode: 'account' });
+    }
   }
 
   /** 应用来自插件同步的会话，不改动触发回写 */
   applyExternalSession(session: AuthSession | null) {
+    if (this.getAccessMode() === 'local') session = null;
     if (JSON.stringify(this.session) === JSON.stringify(session)) return;
     this.session = session;
     try {
@@ -206,6 +231,57 @@ class AuthService {
     }
     serviceRegistry.updateConfig({ authToken: '' });
     this.notify();
+  }
+
+  /** 生成文件扫码分享 Token，7 天内有效 */
+  async createShareToken(nodeId: string): Promise<{ token: string; expiresIn: number }> {
+    return this.request<{ token: string; expiresIn: number }>(
+      `/api/v1/files/${encodeURIComponent(nodeId)}/share-token`,
+      { method: 'POST' }
+    );
+  }
+
+  /** 清空后端数据并重置本地/插件配置，随后重新加载页面 */
+  async resetAll(): Promise<void> {
+    const base = this.getBaseUrl();
+    if (!base) throw new Error('后端地址未配置');
+    const url = new URL(`${base}/api/v1/reset`);
+    const sharecode = serviceRegistry.getConfig().sharecode.trim();
+    if (sharecode) url.searchParams.set('sharecode', sharecode);
+
+    const headers = new Headers();
+    headers.set('X-Access-Mode', this.getAccessMode());
+    if (this.session?.token) headers.set('X-Auth-Token', this.session.token);
+
+    const response = await fetch(url.toString(), { method: 'POST', headers });
+    if (!response.ok) {
+      throw new Error((await response.text().catch(() => '')) || '重置失败');
+    }
+
+    const keys = [
+      'finder_backend_config_v1',
+      'finder_auth_session_v1',
+      'finder_theme_mode',
+      'finder_view_mode_v1',
+      'finder_vfs_nodes_v3',
+      'finder_vfs_contents_v2',
+    ];
+    keys.forEach((key) => {
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        // ignore
+      }
+    });
+
+    const chromeStorage = (
+      globalThis as unknown as {
+        chrome?: { storage?: { local?: { remove?: (keys: string[]) => void } } };
+      }
+    ).chrome?.storage?.local;
+    chromeStorage?.remove?.(['finder_backend_config_v1', 'finder_auth_session_v1']);
+
+    window.location.reload();
   }
 
   private apply(session: AuthSession) {

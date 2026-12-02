@@ -263,7 +263,7 @@ export default function DropApp() {
   const enqueueFiles = useCallback(
     (parentId: string | null, files: File[]) => {
       if (!ctxRef.current) {
-        setError('未检测到登录状态，请先登录文龙多通网盘');
+        setError('账号模式下未检测到登录状态，请先登录文龙多通网盘');
         return;
       }
       if (!files.length) return;
@@ -388,7 +388,7 @@ export default function DropApp() {
       let api = ctxRef.current;
       if (!api) api = await refresh();
       if (!api) {
-        setError('未检测到登录状态，请先登录文龙多通网盘');
+        setError('账号模式下未检测到登录状态，请先登录文龙多通网盘');
         return;
       }
 
@@ -457,7 +457,7 @@ export default function DropApp() {
 
   const confirmUpload = () => {
     if (!ctxRef.current) {
-      setError('未检测到登录状态，请先登录文龙多通网盘');
+      setError('账号模式下未检测到登录状态，请先登录文龙多通网盘');
       return;
     }
     if (!pending.length) return;
@@ -567,7 +567,7 @@ export default function DropApp() {
 
       {authReady && !ctx && (
         <div className="auth-box">
-          <p>未检测到登录状态。请先打开文龙多通网盘登录。</p>
+          <p>账号模式下未检测到登录状态。请先打开文龙多通网盘登录。</p>
           <button type="button" onClick={() => postToParent('filehub-drop:open-app')}>
             打开网盘登录
           </button>

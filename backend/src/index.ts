@@ -2,6 +2,7 @@ import cors from 'cors';
 import express, { type ErrorRequestHandler } from 'express';
 import { authRouter, requireOwner } from './auth';
 import { filesRouter } from './files';
+import { shareRouter } from './share';
 
 const app = express();
 
@@ -13,6 +14,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.use('/api/v1/auth', authRouter);
+app.use('/api/share', shareRouter);
 app.use('/api/v1', requireOwner, filesRouter);
 
 const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
@@ -30,7 +32,7 @@ const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
 };
 app.use(errorHandler);
 
-const port = Number(process.env.PORT || 8080);
+const port = Number(process.env.PORT || 51837);
 app.listen(port, () => {
   console.log(`[filehub] backend ready at http://localhost:${port}`);
 });
