@@ -16,6 +16,11 @@ import { UploadQueueDock } from '@/src/features/finder/UploadQueueDock';
 import { QuickLookModal } from '@/src/features/preview/QuickLookModal';
 import { isTauriDesktop } from '@/src/utils/tauriWindow';
 import { readDropEntries } from '@/src/utils/dropEntries';
+import {
+  isNativeUploadAvailable,
+  listenNativeDrop,
+  pickNativeFiles,
+} from '@/src/utils/nativeUpload';
 
 interface FinderWorkspaceProps {
   theme: ThemeMode;
@@ -238,7 +243,39 @@ export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
   }, [fm.setSelection]);
 
   const triggerUpload = React.useCallback(() => {
+    if (isNativeUploadAvailable()) {
+      void pickNativeFiles().then((paths) => {
+        if (paths.length > 0) void fm.uploadNativeFiles(paths);
+      });
+      return;
+    }
     fileInputRef.current?.click();
+  }, [fm.uploadNativeFiles]);
+
+  const nativeUploadRef = React.useRef(fm.uploadNativeFiles);
+  nativeUploadRef.current = fm.uploadNativeFiles;
+
+  React.useEffect(() => {
+    if (!isNativeUploadAvailable()) return;
+    let cancelled = false;
+    let dispose: (() => void) | undefined;
+    void listenNativeDrop((payload) => {
+      if (payload.type === 'enter' || payload.type === 'over') {
+        setExternalDragOver(true);
+      } else if (payload.type === 'leave') {
+        setExternalDragOver(false);
+      } else if (payload.type === 'drop') {
+        setExternalDragOver(false);
+        if (payload.paths.length > 0) void nativeUploadRef.current(payload.paths);
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else dispose = fn;
+    });
+    return () => {
+      cancelled = true;
+      dispose?.();
+    };
   }, []);
 
   const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {

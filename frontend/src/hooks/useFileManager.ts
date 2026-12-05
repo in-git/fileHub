@@ -2,6 +2,8 @@ import * as React from 'react';
 import { toast } from 'sonner';
 import { serviceRegistry } from '@/src/services/serviceRegistry';
 import type { DroppedFile } from '@/src/utils/dropEntries';
+import { isTauriDesktop } from '@/src/utils/tauriWindow';
+import { basenameOf, pickNativeFiles, uploadNativePaths } from '@/src/utils/nativeUpload';
 import type {
   ClipboardState,
   FileNode,
@@ -515,15 +517,95 @@ export function useFileManager() {
     [service, refresh]
   );
 
+  const runNativeUploads = React.useCallback(
+    async (paths: string[], targetParentId: string | null) => {
+      if (paths.length === 0) return;
+
+      const entries = paths.map((path) => ({
+        task: {
+          id: `upload-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          name: basenameOf(path),
+          size: 0,
+          progress: 0,
+          status: 'queued' as UploadTaskStatus,
+        },
+        path,
+      }));
+      setUploadTasks((prev) => [...prev, ...entries.map((entry) => entry.task)]);
+
+      let failed = 0;
+      for (const entry of entries) {
+        setUploadTasks((prev) =>
+          prev.map((t) => (t.id === entry.task.id ? { ...t, status: 'uploading' } : t))
+        );
+        try {
+          await uploadNativePaths([entry.path], targetParentId, (event) => {
+            if (event.path !== entry.path) return;
+            setUploadTasks((prev) =>
+              prev.map((t) =>
+                t.id === entry.task.id
+                  ? {
+                      ...t,
+                      name: event.name || t.name,
+                      size: event.size || t.size,
+                      progress: event.percent,
+                    }
+                  : t
+              )
+            );
+          });
+          setUploadTasks((prev) =>
+            prev.map((t) =>
+              t.id === entry.task.id ? { ...t, status: 'done', progress: 100 } : t
+            )
+          );
+        } catch (err) {
+          failed += 1;
+          setUploadTasks((prev) =>
+            prev.map((t) =>
+              t.id === entry.task.id
+                ? {
+                    ...t,
+                    status: 'error',
+                    error: err instanceof Error ? err.message : '上传失败',
+                  }
+                : t
+            )
+          );
+        }
+      }
+
+      await refresh();
+      if (failed > 0) {
+        toast.error(`${failed} 个文件上传失败`);
+      } else {
+        toast.success(`成功上传 ${entries.length} 个文件`);
+      }
+    },
+    [refresh]
+  );
+
   const uploadLocalFiles = React.useCallback(
     async (fileList: FileList | File[], targetParentId: string | null = currentLocation.parentId) => {
+      if (isTauriDesktop()) {
+        const paths = await pickNativeFiles();
+        await runNativeUploads(paths, targetParentId);
+        return;
+      }
       const files = Array.from(fileList);
       if (files.length === 0) return;
       await runUploads(
         files.map((file) => ({ file, parentId: targetParentId, name: file.name }))
       );
     },
-    [runUploads, currentLocation.parentId]
+    [runUploads, runNativeUploads, currentLocation.parentId]
+  );
+
+  const uploadNativeFiles = React.useCallback(
+    async (paths: string[], targetParentId: string | null = currentLocation.parentId) => {
+      await runNativeUploads(paths, targetParentId);
+    },
+    [runNativeUploads, currentLocation.parentId]
   );
 
   /** 拖入文件夹：先按相对路径创建目录，再把文件放进对应目录上传 */
@@ -691,6 +773,7 @@ export function useFileManager() {
     permanentlyDelete,
     emptyTrash,
     uploadLocalFiles,
+    uploadNativeFiles,
     uploadDroppedFiles,
     downloadNodes,
     compressNodes,

@@ -1,12 +1,16 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::io::{Read, Seek};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::time::Duration;
-use tauri::Manager;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{Emitter, Manager};
 
 const BACKEND_PORT: u16 = 51837;
+const UPLOAD_CHUNK_SIZE: usize = 8 * 1024 * 1024;
 
 struct BackendProcess(Mutex<Option<Child>>);
 
@@ -219,15 +223,213 @@ fn start_file_drag(files: Vec<DragFile>) -> Result<(), String> {
     }
 }
 
+// ---------- Tauri IPC 直传：前端只传路径，Rust 读文件并分片交给内嵌后端 ----------
+
+#[derive(Deserialize)]
+struct UploadSource {
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct UploadOptions {
+    parent_id: Option<String>,
+    base_url: String,
+    access_mode: String,
+    auth_token: String,
+    sharecode: String,
+}
+
+#[derive(Clone, Serialize)]
+struct UploadProgressPayload {
+    path: String,
+    name: String,
+    size: u64,
+    percent: u32,
+}
+
+fn make_upload_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let mut hasher = DefaultHasher::new();
+    nanos.hash(&mut hasher);
+    format!("n{:x}{:x}", nanos, hasher.finish())
+}
+
+fn percent_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{:02X}", byte));
+        }
+    }
+    out
+}
+
+fn api_url(base: &str, path: &str, sharecode: &str) -> String {
+    let mut url = format!("{}{}", base.trim_end_matches('/'), path);
+    if !sharecode.trim().is_empty() {
+        url.push_str(if url.contains('?') { "&sharecode=" } else { "?sharecode=" });
+        url.push_str(&percent_encode(sharecode.trim()));
+    }
+    url
+}
+
+fn mime_from_name(name: &str) -> &'static str {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "avif" => "image/avif",
+        "heic" | "heif" => "image/heic",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "txt" | "md" | "markdown" | "json" | "js" | "mjs" | "jsx" | "ts" | "tsx" | "css"
+        | "html" | "htm" | "xml" | "yaml" | "yml" | "py" | "sql" | "sh" | "csv" | "log" => {
+            "text/plain"
+        }
+        _ => "application/octet-stream",
+    }
+}
+
+fn send_json(
+    url: &str,
+    options: &UploadOptions,
+    body: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let mut req = ureq::post(url)
+        .header("Content-Type", "application/json")
+        .header("X-Access-Mode", &options.access_mode);
+    if !options.auth_token.trim().is_empty() {
+        req = req.header("X-Auth-Token", options.auth_token.trim());
+    }
+    let resp = req.send_json(body).map_err(|e| e.to_string())?;
+    let mut body = resp.into_body();
+    body.read_json::<serde_json::Value>()
+        .map_err(|e| e.to_string())
+}
+
+/// 桌面端上传：Rust 直接从本地路径读文件，分片 POST 到内嵌后端的断点续传接口。
+/// 文件内容不进入渲染进程，也不经过 multipart 序列化。
+#[tauri::command]
+fn upload_native_files(
+    app: tauri::AppHandle,
+    sources: Vec<UploadSource>,
+    options: UploadOptions,
+) -> Result<Vec<serde_json::Value>, String> {
+    let mut created = Vec::new();
+
+    for source in sources {
+        let path = PathBuf::from(&source.path);
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .ok_or_else(|| format!("无法读取文件名: {}", source.path))?;
+        let size = std::fs::metadata(&path)
+            .map_err(|e| format!("无法读取文件 {}: {}", name, e))?
+            .len();
+        let upload_id = make_upload_id();
+
+        let init = send_json(
+            &api_url(&options.base_url, "/api/v1/uploads/init", &options.sharecode),
+            &options,
+            serde_json::json!({
+                "uploadId": upload_id,
+                "name": name,
+                "size": size,
+                "parentId": options.parent_id,
+                "mimeType": mime_from_name(&name),
+            }),
+        )?;
+        let mut offset = init.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
+
+        let mut file = std::fs::File::open(&path)
+            .map_err(|e| format!("无法打开文件 {}: {}", name, e))?;
+        file.seek(std::io::SeekFrom::Start(offset))
+            .map_err(|e| format!("定位文件失败: {}", e))?;
+        let mut buffer = vec![0u8; UPLOAD_CHUNK_SIZE];
+
+        loop {
+            let read = file
+                .read(&mut buffer)
+                .map_err(|e| format!("读取文件失败: {}", e))?;
+            if read == 0 {
+                break;
+            }
+            let chunk_url = api_url(
+                &options.base_url,
+                &format!("/api/v1/uploads/{}/chunk?offset={}", upload_id, offset),
+                &options.sharecode,
+            );
+            let mut req = ureq::put(&chunk_url)
+                .header("Content-Type", "application/octet-stream")
+                .header("X-Access-Mode", &options.access_mode);
+            if !options.auth_token.trim().is_empty() {
+                req = req.header("X-Auth-Token", options.auth_token.trim());
+            }
+            let resp = req.send(&buffer[..read]).map_err(|e| e.to_string())?;
+            let mut body = resp.into_body();
+            let ack: serde_json::Value = body
+                .read_json::<serde_json::Value>()
+                .map_err(|e| e.to_string())?;
+            offset = ack
+                .get("offset")
+                .and_then(|v| v.as_u64())
+                .unwrap_or_else(|| offset + read as u64);
+            let percent = if size == 0 {
+                100
+            } else {
+                ((offset * 100) / size) as u32
+            };
+            let _ = app.emit(
+                "filehub-upload-progress",
+                UploadProgressPayload {
+                    path: source.path.clone(),
+                    name: name.clone(),
+                    size,
+                    percent,
+                },
+            );
+        }
+
+        let node = send_json(
+            &api_url(
+                &options.base_url,
+                &format!("/api/v1/uploads/{}/complete", upload_id),
+                &options.sharecode,
+            ),
+            &options,
+            serde_json::json!({}),
+        )?;
+        created.push(node);
+    }
+
+    Ok(created)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let child = spawn_backend(app.handle())?;
             app.manage(BackendProcess(Mutex::new(child)));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![start_file_drag])
+        .invoke_handler(tauri::generate_handler![start_file_drag, upload_native_files])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
