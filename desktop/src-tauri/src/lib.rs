@@ -5,12 +5,156 @@ mod store;
 use commands::AppState;
 use serde::Deserialize;
 use std::net::{SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::Store;
-use tauri::Manager;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Manager, State};
 
 const BACKEND_PORT: u16 = 51837;
+const TRAY_ID: &str = "main-tray";
+const CLOSE_TO_TRAY_KEY: &str = "close_to_tray";
+
+pub struct TrayState {
+    pub enabled: AtomicBool,
+}
+
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn create_tray(app: &tauri::AppHandle) -> Result<(), String> {
+    if app.tray_by_id(TRAY_ID).is_some() {
+        return Ok(());
+    }
+    let show = MenuItem::with_id(app, "tray-show", "显示主窗口", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let quit = MenuItem::with_id(app, "tray-quit", "退出", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let menu = Menu::with_items(app, &[&show, &quit]).map_err(|e| e.to_string())?;
+    let icon = app
+        .default_window_icon()
+        .cloned()
+        .ok_or_else(|| "缺少应用图标".to_string())?;
+
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon(icon)
+        .tooltip("FileHub")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "tray-show" => show_main_window(app),
+            "tray-quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        })
+        .build(app)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_close_to_tray(state: State<'_, AppState>) -> Result<bool, String> {
+    let guard = state.store.lock().map_err(|e| e.to_string())?;
+    Ok(guard.get_setting(CLOSE_TO_TRAY_KEY).as_deref() == Some("1"))
+}
+
+#[tauri::command]
+fn set_close_to_tray(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tray_state: State<'_, TrayState>,
+    enabled: bool,
+) -> Result<(), String> {
+    {
+        let guard = state.store.lock().map_err(|e| e.to_string())?;
+        guard.set_setting(CLOSE_TO_TRAY_KEY, if enabled { "1" } else { "0" })?;
+    }
+    if enabled {
+        create_tray(&app)?;
+    } else {
+        app.remove_tray_by_id(TRAY_ID);
+    }
+    tray_state.enabled.store(enabled, Ordering::SeqCst);
+    Ok(())
+}
+
+#[cfg(windows)]
+const AUTOSTART_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
+const AUTOSTART_VALUE: &str = "FileHub";
+
+#[cfg(windows)]
+fn run_reg(args: &[&str]) -> Result<std::process::Output, String> {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("reg")
+        .args(args)
+        .creation_flags(0x08000000)
+        .output()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_autostart() -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        let output = run_reg(&["query", AUTOSTART_KEY, "/v", AUTOSTART_VALUE])?;
+        Ok(output.status.success())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("当前平台暂不支持开机启动设置".into())
+    }
+}
+
+#[tauri::command]
+fn set_autostart(enabled: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let value = format!("\"{}\"", exe.display());
+            let output = run_reg(&[
+                "add",
+                AUTOSTART_KEY,
+                "/v",
+                AUTOSTART_VALUE,
+                "/t",
+                "REG_SZ",
+                "/d",
+                &value,
+                "/f",
+            ])?;
+            if !output.status.success() {
+                return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+            }
+            Ok(())
+        } else {
+            let _ = run_reg(&["delete", AUTOSTART_KEY, "/v", AUTOSTART_VALUE, "/f"]);
+            Ok(())
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = enabled;
+        Err("当前平台暂不支持开机启动设置".into())
+    }
+}
 
 fn backend_port_open() -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], BACKEND_PORT));
@@ -163,12 +307,41 @@ pub fn run() {
                 http_server::start_http_server(shared.clone(), BACKEND_PORT, data_dir);
             }
 
-            app.manage(AppState { store: shared });
+            app.manage(AppState { store: shared.clone() });
+
+            let close_to_tray = {
+                let guard = shared.lock().map_err(|e| std::io::Error::other(e.to_string()))?;
+                guard.get_setting(CLOSE_TO_TRAY_KEY).as_deref() == Some("1")
+            };
+            app.manage(TrayState {
+                enabled: AtomicBool::new(close_to_tray),
+            });
+            if close_to_tray {
+                if let Err(error) = create_tray(app.handle()) {
+                    eprintln!("[tray] {error}");
+                }
+            }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let enabled = window
+                    .state::<TrayState>()
+                    .enabled
+                    .load(Ordering::SeqCst);
+                if enabled {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             start_file_drag,
             open_storage_folder,
+            get_autostart,
+            set_autostart,
+            get_close_to_tray,
+            set_close_to_tray,
             commands::fs_list_directory,
             commands::fs_get_node,
             commands::fs_get_path,

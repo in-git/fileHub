@@ -10,14 +10,22 @@ import {
   FolderPlus,
   HardDrive,
   Image as ImageIcon,
+  Keyboard,
   LogOut,
   Monitor,
   Music,
+  Settings,
   Star,
   Trash2,
   UserRound,
 } from 'lucide-react';
 import { cn } from 'cn';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -25,6 +33,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { FileManagerController } from '@/src/hooks/useFileManager';
 import type { ThemeMode } from '@/src/hooks/useTheme';
 import { PersonalCenterDialog } from '@/src/features/auth/PersonalCenterDialog';
@@ -48,6 +57,17 @@ const FOLDER_ICON_MAP: Record<string, React.ReactNode> = {
   'fld-projects': <Code2 className="size-3.5 text-[#007AFF]" />,
   'fld-media': <Music className="size-3.5 text-[#007AFF]" />,
 };
+
+const KEYBOARD_SHORTCUTS: Array<{ keys: string; label: string }> = [
+  { keys: 'Space', label: '快速预览' },
+  { keys: '⌘ / Ctrl + A', label: '全选' },
+  { keys: '⌘ / Ctrl + C', label: '复制' },
+  { keys: '⌘ / Ctrl + X', label: '剪切' },
+  { keys: '⌘ / Ctrl + V', label: '粘贴' },
+  { keys: 'Enter / F2', label: '重命名（文件夹 Enter 打开）' },
+  { keys: 'Delete / Backspace', label: '移到废纸篓（废纸篓中为彻底删除）' },
+  { keys: 'Esc', label: '取消选择' },
+];
 
 export const FinderSidebar: React.FC<FinderSidebarProps> = ({
   fm,
@@ -160,6 +180,7 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({
   const isLocalMode = authService.getAccessMode() === 'local';
   const [personalOpen, setPersonalOpen] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
   const [, forceUpdate] = React.useReducer((x) => x + 1, 0);
 
   React.useEffect(() => authService.subscribe(forceUpdate), []);
@@ -490,28 +511,53 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({
         </button>
 
         <div className="flex items-center justify-between gap-2 px-1.5">
-          <button
-            type="button"
-            title={isLocalMode ? '本地模式（免登录）' : '个人中心'}
-            onClick={() => (isLocalMode ? setSettingsOpen(true) : setPersonalOpen(true))}
-            className="flex-1 min-w-0 flex items-center gap-2 px-1 py-0.5 -mx-1 rounded-lg hover:bg-sidebar-accent/70 transition-colors text-left"
-          >
-            <div className="size-6 rounded-full bg-[#007AFF]/12 flex items-center justify-center shrink-0">
-              <UserRound className="size-3.5 text-[#007AFF]" />
+          {isLocalMode ? (
+            <div className="flex items-center gap-1">
+              <Tooltip>
+                <TooltipTrigger
+                  aria-label="设置"
+                  onClick={() => setSettingsOpen(true)}
+                  className="flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+                >
+                  <Settings className="size-4" />
+                </TooltipTrigger>
+                <TooltipContent>设置</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger
+                  aria-label="键盘快捷键"
+                  onClick={() => setShortcutsOpen(true)}
+                  className="flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+                >
+                  <Keyboard className="size-4" />
+                </TooltipTrigger>
+                <TooltipContent>键盘快捷键</TooltipContent>
+              </Tooltip>
             </div>
-            <span className="truncate text-[11px] text-foreground/80">
-              {isLocalMode ? '本地模式（免登录）' : (session?.user.displayName ?? '未登录')}
-            </span>
-          </button>
-          {!isLocalMode && (
-            <button
-              type="button"
-              onClick={() => authService.logout()}
-              className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-destructive transition-colors shrink-0"
-            >
-              <LogOut className="size-3.5" />
-              退出
-            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                title="个人中心"
+                onClick={() => setPersonalOpen(true)}
+                className="flex-1 min-w-0 flex items-center gap-2 px-1 py-0.5 -mx-1 rounded-lg hover:bg-sidebar-accent/70 transition-colors text-left"
+              >
+                <div className="size-6 rounded-full bg-[#007AFF]/12 flex items-center justify-center shrink-0">
+                  <UserRound className="size-3.5 text-[#007AFF]" />
+                </div>
+                <span className="truncate text-[11px] text-foreground/80">
+                  {session?.user.displayName ?? '未登录'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => authService.logout()}
+                className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-destructive transition-colors shrink-0"
+              >
+                <LogOut className="size-3.5" />
+                退出
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -523,6 +569,27 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({
         theme={theme}
         onToggleTheme={onToggleTheme}
       />
+
+      <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
+        <DialogContent className="sm:max-w-sm rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="font-heading text-base">键盘快捷键</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-1">
+            {KEYBOARD_SHORTCUTS.map((item) => (
+              <div
+                key={item.keys}
+                className="flex items-center justify-between gap-4 rounded-lg px-2 py-1.5 text-sm"
+              >
+                <span className="text-muted-foreground">{item.label}</span>
+                <kbd className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                  {item.keys}
+                </kbd>
+              </div>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
     </aside>
   );
 };
