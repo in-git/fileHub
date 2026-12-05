@@ -1,5 +1,7 @@
 import smCrypto from 'sm-crypto';
+import { invoke } from '@tauri-apps/api/core';
 import { serviceRegistry } from '@/src/services/serviceRegistry';
+import { isTauriDesktop } from '@/src/utils/tauriWindow';
 
 export interface AuthUser {
   id: string;
@@ -59,10 +61,15 @@ class AuthService {
     const base = this.getBaseUrl();
     if (!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(base)) return base;
     try {
-      const response = await fetch(`${base}/api/lan-address`);
-      if (!response.ok) return base;
-      const json = (await response.json()) as { data?: { address?: string } };
-      const address = json?.data?.address;
+      let address: string | null = null;
+      if (isTauriDesktop()) {
+        address = await invoke<string | null>('fs_lan_address');
+      } else {
+        const response = await fetch(`${base}/api/lan-address`);
+        if (!response.ok) return base;
+        const json = (await response.json()) as { data?: { address?: string } };
+        address = json?.data?.address ?? null;
+      }
       if (!address) return base;
       return base.replace(/localhost|127\.0\.0\.1/i, address);
     } catch {
@@ -251,6 +258,9 @@ class AuthService {
 
   /** 生成文件扫码分享 Token，7 天内有效 */
   async createShareToken(nodeId: string): Promise<{ token: string; expiresIn: number }> {
+    if (isTauriDesktop()) {
+      return invoke<{ token: string; expiresIn: number }>('fs_share_token', { id: nodeId });
+    }
     return this.request<{ token: string; expiresIn: number }>(
       `/api/v1/files/${encodeURIComponent(nodeId)}/share-token`,
       { method: 'POST' }
@@ -266,7 +276,14 @@ class AuthService {
     let backendCleared = false;
     let backendError = '';
 
-    if (base) {
+    if (isTauriDesktop()) {
+      try {
+        await invoke('fs_reset');
+        backendCleared = true;
+      } catch (error) {
+        backendError = error instanceof Error ? error.message : '重置失败';
+      }
+    } else if (base) {
       try {
         const url = new URL(`${base}/api/v1/reset`);
         const sharecode = serviceRegistry.getConfig().sharecode.trim();
@@ -314,6 +331,14 @@ class AuthService {
 
   /** 仅清空后端文件数据，不改动本地连接配置。 */
   async clearFiles(): Promise<{ cleared: boolean; error: string }> {
+    if (isTauriDesktop()) {
+      try {
+        await invoke('fs_reset');
+        return { cleared: true, error: '' };
+      } catch (error) {
+        return { cleared: false, error: error instanceof Error ? error.message : '重置失败' };
+      }
+    }
     const base = this.getBaseUrl();
     if (!base) return { cleared: false, error: '后端地址未配置' };
     try {

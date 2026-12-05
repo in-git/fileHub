@@ -37,10 +37,7 @@ function Reset-Dir([string]$dir) {
   New-Item -ItemType Directory -Path $dir | Out-Null
 }
 
-Write-Output '[1/5] Building backend'
-if (-not $SkipBackend) {
-  Invoke-Npm (Join-Path $root 'backend') @('run', 'build')
-}
+Write-Output '[1/5] Backend (desktop serves it from Rust; skip Node build)'
 
 Write-Output '[2/5] Building frontend'
 if (-not $SkipFrontend) {
@@ -97,13 +94,7 @@ if (-not $SkipDesktop) {
   Get-Process -Name filehub -ErrorAction SilentlyContinue | Stop-Process -Force
 
   $resources = Join-Path $desktopDir 'src-tauri/resources'
-  Reset-Dir $resources
-  New-Item -ItemType Directory -Path (Join-Path $resources 'runtime') | Out-Null
-  New-Item -ItemType Directory -Path (Join-Path $resources 'backend') | Out-Null
-  Copy-Item -LiteralPath 'D:/data/nodejs/node-v24.19.0-win-x64/node.exe' -Destination (Join-Path $resources 'runtime/node.exe') -Force
-  Copy-Item -LiteralPath (Join-Path $root 'backend/dist') -Destination (Join-Path $resources 'backend/dist') -Recurse -Force
-  Copy-Item -LiteralPath (Join-Path $root 'backend/node_modules') -Destination (Join-Path $resources 'backend/node_modules') -Recurse -Force
-  Copy-Item -LiteralPath (Join-Path $root 'backend/package.json') -Destination (Join-Path $resources 'backend/package.json') -Force
+  if (Test-Path -LiteralPath $resources) { [System.IO.Directory]::Delete($resources, $true) }
 
   $builtResources = Join-Path $desktopDir 'src-tauri/target/release/resources'
   if (Test-Path -LiteralPath $builtResources) { [System.IO.Directory]::Delete($builtResources, $true) }
@@ -126,12 +117,6 @@ if (-not $SkipDesktop) {
   $appExe = Join-Path $desktopDir 'src-tauri/target/release/filehub.exe'
   if (Test-Path -LiteralPath $appExe) {
     Copy-Item -LiteralPath $appExe -Destination (Join-Path $desktopRelease 'FileHub.exe') -Force
-  }
-  $builtResources = Join-Path $desktopDir 'src-tauri/target/release/resources'
-  $releaseResources = Join-Path $desktopRelease 'resources'
-  if (Test-Path -LiteralPath $builtResources) {
-    if (Test-Path -LiteralPath $releaseResources) { [System.IO.Directory]::Delete($releaseResources, $true) }
-    Copy-Item -LiteralPath $builtResources -Destination $releaseResources -Recurse -Force
   }
   Write-Output "Created: $(Join-Path $desktopRelease $setup.Name)"
 }

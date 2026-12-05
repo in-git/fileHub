@@ -1,8 +1,10 @@
 import { HttpClient } from '@/src/services/httpClient';
 import type { IFileSystemService } from '@/src/services/IFileSystemService';
 import { LocalFileSystemService } from '@/src/services/localFileSystemService';
+import { NativeFileSystemService } from '@/src/services/nativeFileSystemService';
 import { RestFileSystemService } from '@/src/services/restFileSystemService';
 import type { ApiRequestLog, BackendConfig } from '@/src/types/fileSystem';
+import { isTauriDesktop } from '@/src/utils/tauriWindow';
 
 const CONFIG_KEY = 'finder_backend_config_v1';
 
@@ -62,6 +64,7 @@ class ServiceRegistry {
   readonly httpClient: HttpClient;
   readonly localService: LocalFileSystemService;
   readonly restService: RestFileSystemService;
+  readonly nativeService: NativeFileSystemService | null;
   private logs: ApiRequestLog[] = [];
   private listeners = new Set<() => void>();
   private configListeners = new Set<(config: BackendConfig) => void>();
@@ -71,6 +74,7 @@ class ServiceRegistry {
     this.httpClient = new HttpClient(this.config);
     this.localService = new LocalFileSystemService(this.httpClient);
     this.restService = new RestFileSystemService(this.httpClient);
+    this.nativeService = isTauriDesktop() ? new NativeFileSystemService() : null;
 
     this.httpClient.subscribeLogs((entry) => {
       this.logs = [entry, ...this.logs].slice(0, 60);
@@ -151,6 +155,7 @@ class ServiceRegistry {
   }
 
   getActiveService(): IFileSystemService {
+    if (this.nativeService) return this.nativeService;
     return this.config.adapterMode === 'rest' ? this.restService : this.localService;
   }
 

@@ -44,6 +44,7 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { FileManagerController } from '@/src/hooks/useFileManager';
 import type { FileNode, SortField, ViewMode } from '@/src/types/fileSystem';
 import { getPreviewCapability } from '@/src/utils/formatters';
@@ -59,9 +60,11 @@ interface NodeContextMenuProps {
  */
 export const NodeContextMenu: React.FC<NodeContextMenuProps> = ({ node, fm, children }) => {
   const [targetNodes, setTargetNodes] = React.useState<FileNode[]>([node]);
+  const [open, setOpen] = React.useState(false);
 
-  const handleOpenChange = (open: boolean) => {
-    if (open) {
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (nextOpen) {
       const resolved = fm.ensureSelectedForContext(node.id);
       setTargetNodes(resolved.length > 0 ? resolved : [node]);
     }
@@ -76,7 +79,7 @@ export const NodeContextMenu: React.FC<NodeContextMenuProps> = ({ node, fm, chil
   const allStarred = targetNodes.every((n) => n.isStarred);
 
   return (
-    <ContextMenu onOpenChange={handleOpenChange}>
+    <ContextMenu open={open} onOpenChange={handleOpenChange}>
       <ContextMenuTrigger render={children} />
       <ContextMenuContent className="w-60 rounded-xl shadow-xl backdrop-blur-xl">
         {isTrashView ? (
@@ -183,45 +186,14 @@ export const NodeContextMenu: React.FC<NodeContextMenuProps> = ({ node, fm, chil
               {targetNodes.length > 1 ? `压缩 ${targetNodes.length} 个项目为 ZIP` : '压缩为 ZIP'}
             </ContextMenuItem>
 
-            <ContextMenuSeparator />
-
-            <ContextMenuItem onClick={() => fm.toggleFavorite(targetNodes)}>
-              <Star
-                className={
-                  allStarred ? 'size-4 fill-[#FFCC00] text-[#FFCC00]' : 'size-4'
-                }
-              />
-              {allStarred ? '取消星标收藏' : '添加到星标收藏'}
-            </ContextMenuItem>
-
-            <ContextMenuSeparator />
-
             {single && (
-              <ContextMenuItem onClick={() => fm.copyPath(single)}>
-                <Link2 className="size-4" />
-                复制路径
-              </ContextMenuItem>
-            )}
-
-            <ContextMenuItem onClick={() => fm.downloadNodes(targetNodes)}>
-              <Download className="size-4" />
-              下载到本地
-            </ContextMenuItem>
-
-            {single && single.kind === 'file' && (
-              <ContextMenuItem
-                onClick={() => fm.setDialogs((d) => ({ ...d, shareNode: single }))}
-              >
-                <QrCode className="size-4" />
-                扫码分享
-              </ContextMenuItem>
-            )}
-
-            {single && (
-              <ContextMenuItem onClick={() => fm.setDialogs((d) => ({ ...d, infoNode: single }))}>
-                <Info className="size-4" />
-                显示简介
-              </ContextMenuItem>
+              <>
+                <ContextMenuSeparator />
+                <ContextMenuItem onClick={() => fm.setDialogs((d) => ({ ...d, infoNode: single }))}>
+                  <Info className="size-4" />
+                  显示简介
+                </ContextMenuItem>
+              </>
             )}
 
             <ContextMenuSeparator />
@@ -231,6 +203,76 @@ export const NodeContextMenu: React.FC<NodeContextMenuProps> = ({ node, fm, chil
               移到废纸篓
               <ContextMenuShortcut>⌫</ContextMenuShortcut>
             </ContextMenuItem>
+
+            <ContextMenuSeparator />
+
+            <div className="flex items-center justify-around gap-1 px-1 py-0.5">
+              <Tooltip>
+                <TooltipTrigger
+                  aria-label="下载到本地"
+                  className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => {
+                    fm.downloadNodes(targetNodes);
+                    setOpen(false);
+                  }}
+                >
+                  <Download className="size-4" />
+                </TooltipTrigger>
+                <TooltipContent>下载到本地</TooltipContent>
+              </Tooltip>
+
+              {single && single.kind === 'file' && (
+                <Tooltip>
+                  <TooltipTrigger
+                    aria-label="扫码分享"
+                    className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => {
+                      fm.setDialogs((d) => ({ ...d, shareNode: single }));
+                      setOpen(false);
+                    }}
+                  >
+                    <QrCode className="size-4" />
+                  </TooltipTrigger>
+                  <TooltipContent>扫码分享</TooltipContent>
+                </Tooltip>
+              )}
+
+              {single && (
+                <Tooltip>
+                  <TooltipTrigger
+                    aria-label="复制路径"
+                    className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => {
+                      fm.copyPath(single);
+                      setOpen(false);
+                    }}
+                  >
+                    <Link2 className="size-4" />
+                  </TooltipTrigger>
+                  <TooltipContent>复制路径</TooltipContent>
+                </Tooltip>
+              )}
+
+              <Tooltip>
+                <TooltipTrigger
+                  aria-label={allStarred ? '取消星标收藏' : '添加到星标收藏'}
+                  className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => {
+                    fm.toggleFavorite(targetNodes);
+                    setOpen(false);
+                  }}
+                >
+                  <Star
+                    className={
+                      allStarred ? 'size-4 fill-[#FFCC00] text-[#FFCC00]' : 'size-4'
+                    }
+                  />
+                </TooltipTrigger>
+                <TooltipContent>
+                  {allStarred ? '取消星标收藏' : '添加到星标收藏'}
+                </TooltipContent>
+              </Tooltip>
+            </div>
           </>
         )}
       </ContextMenuContent>

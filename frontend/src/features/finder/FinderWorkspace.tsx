@@ -12,7 +12,6 @@ import { FinderGridView } from '@/src/features/finder/FinderGridView';
 import { FinderListView } from '@/src/features/finder/FinderListView';
 import { FinderMediaView } from '@/src/features/finder/FinderMediaView';
 import { FinderDialogs } from '@/src/features/finder/FinderDialogs';
-import { UploadQueueDock } from '@/src/features/finder/UploadQueueDock';
 import { QuickLookModal } from '@/src/features/preview/QuickLookModal';
 import { isTauriDesktop } from '@/src/utils/tauriWindow';
 import { readDropEntries } from '@/src/utils/dropEntries';
@@ -446,11 +445,6 @@ export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
       />
 
       <FinderDialogs fm={fm} />
-
-      <UploadQueueDock
-        tasks={fm.uploadTasks}
-        onClearFinished={fm.clearFinishedUploads}
-      />
     </div>
   );
 };

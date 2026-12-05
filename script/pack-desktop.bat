@@ -21,11 +21,11 @@ if not exist "%PACK_PS1%" (
 )
 
 if /i "%~1"=="quick" (
-    echo Mode: QUICK - skip backend/frontend builds, pack desktop only.
+    echo Mode: QUICK - skip frontend build, pack desktop only.
     set "ARGS=-SkipBackend -SkipFrontend -SkipExtension"
 ) else (
-    echo Mode: FULL - build backend + frontend, then pack desktop.
-    set "ARGS=-SkipExtension"
+    echo Mode: FULL - build frontend, then pack desktop (Rust backend built in).
+    set "ARGS=-SkipBackend -SkipExtension"
 )
 echo.
 
@@ -43,8 +43,8 @@ goto :end
 
 :show_help
 echo Usage:
-echo   pack-desktop.bat          Full build + desktop packaging
-echo   pack-desktop.bat quick    Skip backend/frontend builds, pack desktop only
+echo   pack-desktop.bat          Build frontend + desktop packaging (Rust backend built in)
+echo   pack-desktop.bat quick    Skip frontend build, pack desktop only
 echo   pack-desktop.bat help     Show this help
 echo.
 set "EXITCODE=0"

@@ -511,7 +511,7 @@ export function useFileManager() {
       if (failed > 0) {
         toast.error(`${failed} 个文件上传失败`);
       } else {
-        toast.success(`成功上传 ${entries.length} 个文件`);
+        toast.success(`成功上传 ${entries.length} 个文件`, { position: 'bottom-center' });
       }
     },
     [service, refresh]
@@ -579,7 +579,7 @@ export function useFileManager() {
       if (failed > 0) {
         toast.error(`${failed} 个文件上传失败`);
       } else {
-        toast.success(`成功上传 ${entries.length} 个文件`);
+        toast.success(`成功上传 ${entries.length} 个文件`, { position: 'bottom-center' });
       }
     },
     [refresh]

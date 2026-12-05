@@ -1,11 +1,10 @@
 /**
  * 桌面端文件上传：前端只把本地文件路径交给 Rust，
- * 文件内容由 Tauri 侧读取并分片上传，不进入渲染进程、不走 multipart。
+ * 文件内容由 Tauri 侧直接复制进仓库，不进入渲染进程、不走 HTTP。
  */
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { serviceRegistry } from '@/src/services/serviceRegistry';
 import type { FileNode } from '@/src/types/fileSystem';
 import { isTauriDesktop } from '@/src/utils/tauriWindow';
 
@@ -48,21 +47,14 @@ export async function uploadNativePaths(
   onProgress?: (event: NativeUploadProgress) => void
 ): Promise<FileNode[]> {
   if (paths.length === 0) return [];
-  const config = serviceRegistry.getConfig();
   const unlisten = await getCurrentWebview().listen<NativeUploadProgress>(
     'filehub-upload-progress',
     (event) => onProgress?.(event.payload)
   );
   try {
     return await invoke<FileNode[]>('upload_native_files', {
-      sources: paths.map((path) => ({ path })),
-      options: {
-        parent_id: parentId,
-        base_url: config.baseUrl,
-        access_mode: config.accessMode,
-        auth_token: config.authToken,
-        sharecode: config.sharecode,
-      },
+      paths,
+      parent_id: parentId,
     });
   } finally {
     unlisten();

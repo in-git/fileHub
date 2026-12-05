@@ -21,13 +21,13 @@ if not exist "%DEV_PS1%" (
 )
 
 if /i "%~1"=="web" (
-    echo Mode: WEB - backend + frontend in browser.
+    echo Mode: WEB - Node backend + frontend in browser.
     set "ARGS=-WebOnly"
 ) else if /i "%~1"=="skip-backend" (
     echo Mode: WEB - frontend only, backend skipped.
     set "ARGS=-WebOnly -SkipBackend"
 ) else (
-    echo Mode: DESKTOP - backend + Tauri desktop window.
+    echo Mode: DESKTOP - Tauri window with Rust built-in backend (no Node).
     set "ARGS="
 )
 echo.
@@ -37,9 +37,7 @@ set "EXITCODE=%ERRORLEVEL%"
 
 echo.
 if "!EXITCODE!"=="0" (
-    echo [OK] Debug launched.
-    echo   Backend: http://localhost:51837
-    echo   Desktop: Tauri window
+    echo [OK] Debug launched. See details above.
 ) else (
     echo [FAILED] Debug launch failed. Exit code: !EXITCODE!
 )
@@ -47,9 +45,9 @@ goto :end
 
 :show_help
 echo Usage:
-echo   dev.bat                  Backend + Tauri desktop debug (default)
-echo   dev.bat web              Backend + frontend in browser
-echo   dev.bat skip-backend     Frontend only
+echo   dev.bat                  Desktop debug (Tauri + Rust built-in backend)
+echo   dev.bat web              Web debug (Node backend + browser frontend)
+echo   dev.bat skip-backend     Web frontend only, no backend
 echo   dev.bat help             Show this help
 echo.
 set "EXITCODE=0"

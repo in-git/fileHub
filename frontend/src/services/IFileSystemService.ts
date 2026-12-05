@@ -13,7 +13,7 @@ import type {
  * Implement this interface to connect any REST, GraphQL, WebDAV, or S3-backed server.
  */
 export interface IFileSystemService {
-  readonly adapterName: 'local' | 'rest';
+  readonly adapterName: 'local' | 'rest' | 'native';
 
   /** List files and folders inside a directory or special smart view */
   listDirectory(params: ListDirectoryParams): Promise<FileNode[]>;

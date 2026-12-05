@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Slider } from '@/components/ui/slider';
 import type { FileManagerController } from '@/src/hooks/useFileManager';
 import { formatBytes } from '@/src/utils/formatters';
+import { UploadQueueDock } from '@/src/features/finder/UploadQueueDock';
 
 interface FinderStatusBarProps {
   fm: FileManagerController;
@@ -26,18 +27,24 @@ export const FinderStatusBar: React.FC<FinderStatusBarProps> = ({ fm }) => {
         <span>可用 {formatBytes(freeBytes)}</span>
       </div>
 
-      {(fm.viewMode === 'grid' || fm.viewMode === 'media') && (
-        <div className="flex items-center gap-2 w-32 shrink-0 whitespace-nowrap">
-          <span className="text-[10px] shrink-0">缩放</span>
-          <Slider
-            min={64}
-            max={128}
-            step={4}
-            value={[fm.iconScale]}
-            onValueChange={(v) => fm.setIconScale(Array.isArray(v) ? v[0] : Number(v))}
-          />
-        </div>
-      )}
+      <div className="flex items-center gap-3 shrink-0">
+        {(fm.viewMode === 'grid' || fm.viewMode === 'media') && (
+          <div className="flex items-center gap-2 w-32 shrink-0 whitespace-nowrap">
+            <span className="text-[10px] shrink-0">缩放</span>
+            <Slider
+              min={64}
+              max={128}
+              step={4}
+              value={[fm.iconScale]}
+              onValueChange={(v) => fm.setIconScale(Array.isArray(v) ? v[0] : Number(v))}
+            />
+          </div>
+        )}
+        <UploadQueueDock
+          tasks={fm.uploadTasks}
+          onClearFinished={fm.clearFinishedUploads}
+        />
+      </div>
     </footer>
   );
 };
