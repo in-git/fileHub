@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { toast } from 'sonner';
 import { serviceRegistry } from '@/src/services/serviceRegistry';
+import type { DroppedFile } from '@/src/utils/dropEntries';
 import type {
   ClipboardState,
   FileNode,
@@ -451,32 +452,34 @@ export function useFileManager() {
     await refresh();
   }, [service, refresh]);
 
-  const uploadLocalFiles = React.useCallback(
-    async (fileList: FileList | File[], targetParentId: string | null = currentLocation.parentId) => {
-      const files = Array.from(fileList);
-      if (files.length === 0) return;
+  const runUploads = React.useCallback(
+    async (
+      pending: Array<{ file: File; parentId: string | null; name: string }>
+    ) => {
+      if (pending.length === 0) return;
 
-      const entries = files.map((file) => ({
+      const entries = pending.map((item) => ({
         task: {
           id: `upload-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          name: file.name,
-          size: file.size,
+          name: item.name,
+          size: item.file.size,
           progress: 0,
           status: 'queued' as UploadTaskStatus,
         },
-        file,
+        file: item.file,
+        parentId: item.parentId,
       }));
 
       setUploadTasks((prev) => [...prev, ...entries.map((entry) => entry.task)]);
 
       let failed = 0;
       for (const entry of entries) {
-        const { task, file } = entry;
+        const { task, file, parentId } = entry;
         setUploadTasks((prev) =>
           prev.map((item) => (item.id === task.id ? { ...item, status: 'uploading' } : item))
         );
         try {
-          await service.uploadFiles(targetParentId, [file], (_name, percent) => {
+          await service.uploadFiles(parentId, [file], (_name, percent) => {
             setUploadTasks((prev) =>
               prev.map((item) => (item.id === task.id ? { ...item, progress: percent } : item))
             );
@@ -506,10 +509,70 @@ export function useFileManager() {
       if (failed > 0) {
         toast.error(`${failed} 个文件上传失败`);
       } else {
-        toast.success(`成功上传 ${files.length} 个文件`);
+        toast.success(`成功上传 ${entries.length} 个文件`);
       }
     },
-    [service, currentLocation.parentId, refresh]
+    [service, refresh]
+  );
+
+  const uploadLocalFiles = React.useCallback(
+    async (fileList: FileList | File[], targetParentId: string | null = currentLocation.parentId) => {
+      const files = Array.from(fileList);
+      if (files.length === 0) return;
+      await runUploads(
+        files.map((file) => ({ file, parentId: targetParentId, name: file.name }))
+      );
+    },
+    [runUploads, currentLocation.parentId]
+  );
+
+  /** 拖入文件夹：先按相对路径创建目录，再把文件放进对应目录上传 */
+  const uploadDroppedFiles = React.useCallback(
+    async (dropped: DroppedFile[], targetParentId: string | null = currentLocation.parentId) => {
+      if (dropped.length === 0) return;
+
+      const folderCache = new Map<string, string | null>();
+      folderCache.set('', targetParentId);
+
+      const ensureFolder = async (dirPath: string): Promise<string | null> => {
+        const cached = folderCache.get(dirPath);
+        if (cached !== undefined) return cached;
+
+        let parentId = targetParentId;
+        let current = '';
+        for (const part of dirPath.split('/').filter(Boolean)) {
+          current = current ? `${current}/${part}` : part;
+          const known = folderCache.get(current);
+          if (known !== undefined) {
+            parentId = known;
+            continue;
+          }
+          try {
+            const folder = await service.createFolder({ parentId, name: part });
+            folderCache.set(current, folder.id);
+            parentId = folder.id;
+          } catch {
+            // 目录创建失败时退回到父目录，至少文件不会丢
+            folderCache.set(current, parentId);
+          }
+        }
+        folderCache.set(dirPath, parentId);
+        return parentId;
+      };
+
+      const pending: Array<{ file: File; parentId: string | null; name: string }> = [];
+      for (const item of dropped) {
+        const parentId = await ensureFolder(item.relativePath);
+        pending.push({
+          file: item.file,
+          parentId,
+          name: item.relativePath ? `${item.relativePath}/${item.file.name}` : item.file.name,
+        });
+      }
+
+      await runUploads(pending);
+    },
+    [runUploads, service, currentLocation.parentId]
   );
 
   const clearFinishedUploads = React.useCallback(() => {
@@ -628,6 +691,7 @@ export function useFileManager() {
     permanentlyDelete,
     emptyTrash,
     uploadLocalFiles,
+    uploadDroppedFiles,
     downloadNodes,
     compressNodes,
     extractArchive,

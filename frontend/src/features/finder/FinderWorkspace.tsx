@@ -15,6 +15,7 @@ import { FinderDialogs } from '@/src/features/finder/FinderDialogs';
 import { UploadQueueDock } from '@/src/features/finder/UploadQueueDock';
 import { QuickLookModal } from '@/src/features/preview/QuickLookModal';
 import { isTauriDesktop } from '@/src/utils/tauriWindow';
+import { readDropEntries } from '@/src/utils/dropEntries';
 
 interface FinderWorkspaceProps {
   theme: ThemeMode;
@@ -255,13 +256,11 @@ export const FinderWorkspace: React.FC<FinderWorkspaceProps> = ({
   };
 
   const handleCanvasDrop = async (e: React.DragEvent) => {
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      e.preventDefault();
-      setExternalDragOver(false);
-      await fm.uploadLocalFiles(e.dataTransfer.files);
-    } else {
-      setExternalDragOver(false);
-    }
+    setExternalDragOver(false);
+    const dropped = await readDropEntries(e.dataTransfer);
+    if (dropped.length === 0) return;
+    e.preventDefault();
+    await fm.uploadDroppedFiles(dropped);
   };
 
   const renderEmptyState = () => {

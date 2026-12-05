@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  ChevronDown,
   ChevronRight,
   Clock,
   Code2,
@@ -31,6 +32,7 @@ import { ConnectionSettingsDialog } from '@/src/features/finder/ConnectionSettin
 import { authService } from '@/src/services/authService';
 import type { FileNode } from '@/src/types/fileSystem';
 import { formatBytes } from '@/src/utils/formatters';
+import { readDropEntries } from '@/src/utils/dropEntries';
 
 interface FinderSidebarProps {
   fm: FileManagerController;
@@ -40,11 +42,11 @@ interface FinderSidebarProps {
 }
 
 const FOLDER_ICON_MAP: Record<string, React.ReactNode> = {
-  'fld-desktop': <Monitor className="size-4 text-[#007AFF]" />,
-  'fld-documents': <FileText className="size-4 text-[#007AFF]" />,
-  'fld-pictures': <ImageIcon className="size-4 text-[#007AFF]" />,
-  'fld-projects': <Code2 className="size-4 text-[#007AFF]" />,
-  'fld-media': <Music className="size-4 text-[#007AFF]" />,
+  'fld-desktop': <Monitor className="size-3.5 text-[#007AFF]" />,
+  'fld-documents': <FileText className="size-3.5 text-[#007AFF]" />,
+  'fld-pictures': <ImageIcon className="size-3.5 text-[#007AFF]" />,
+  'fld-projects': <Code2 className="size-3.5 text-[#007AFF]" />,
+  'fld-media': <Music className="size-3.5 text-[#007AFF]" />,
 };
 
 export const FinderSidebar: React.FC<FinderSidebarProps> = ({
@@ -94,8 +96,9 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({
     event.preventDefault();
     event.stopPropagation();
     setDropTarget(null);
-    if (event.dataTransfer.files?.length) {
-      await fm.uploadLocalFiles(event.dataTransfer.files, targetId);
+    const dropped = await readDropEntries(event.dataTransfer);
+    if (dropped.length > 0) {
+      await fm.uploadDroppedFiles(dropped, targetId);
     }
   };
 
@@ -109,29 +112,20 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({
     return map;
   }, [fm.folderTree]);
 
-  const FOLDER_INDENT = 12;
+  const FOLDER_INDENT = 14;
 
   const flatFolders = React.useMemo(() => {
-    const rows: Array<{
-      folder: FileNode;
-      depth: number;
-      ancestorLastFlags: boolean[];
-    }> = [];
-    const walk = (
-      parentId: string | null,
-      depth: number,
-      ancestorLastFlags: boolean[]
-    ) => {
+    const rows: Array<{ folder: FileNode; depth: number }> = [];
+    const walk = (parentId: string | null, depth: number) => {
       const siblings = foldersByParent.get(parentId) ?? [];
-      siblings.forEach((folder, index) => {
-        const isLast = index === siblings.length - 1;
-        rows.push({ folder, depth, ancestorLastFlags });
+      siblings.forEach((folder) => {
+        rows.push({ folder, depth });
         if (expandedFolders.has(folder.id) && (foldersByParent.get(folder.id)?.length ?? 0) > 0) {
-          walk(folder.id, depth + 1, [...ancestorLastFlags, isLast]);
+          walk(folder.id, depth + 1);
         }
       });
     };
-    walk(null, 0, []);
+    walk(null, 0);
     return rows;
   }, [foldersByParent, expandedFolders]);
 
@@ -204,125 +198,125 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({
   };
 
   const renderFolderRows = () =>
-    flatFolders.map(({ folder, depth, ancestorLastFlags }) => {
+    flatFolders.map(({ folder, depth }) => {
       const children = foldersByParent.get(folder.id) ?? [];
       const expanded = expandedFolders.has(folder.id);
       const active = isNavActive({ parentId: folder.id });
+      const selectFolder = () => {
+        activeFolderRef.current = folder;
+        if (children.length > 0) {
+          setExpandedFolders((prev) => new Set(prev).add(folder.id));
+        }
+        fm.navigateTo({ parentId: folder.id });
+      };
 
       return (
-        <div key={folder.id} className="relative w-full">
-          {ancestorLastFlags.map((ancestorIsLast, level) => (
-            <span
-              key={level}
-              aria-hidden
-              className="pointer-events-none absolute top-0 w-px bg-sidebar-border/70"
-              style={{
-                left: 8 + level * FOLDER_INDENT + 6,
-                height: ancestorIsLast ? '50%' : '100%',
-              }}
-            />
-          ))}
-          <div
-            className="relative flex items-center gap-0.5"
-            style={{ paddingLeft: 8 + depth * FOLDER_INDENT }}
-          >
+        <div
+          key={folder.id}
+          style={{ paddingLeft: 8 + depth * FOLDER_INDENT }}
+          className={cn(
+            'flex w-full items-center gap-1.5 border-b border-border/10 py-[7px] pr-3 text-xs transition-colors',
+            active
+              ? 'bg-[#007AFF]/10 font-medium text-[#007AFF]'
+              : 'text-foreground hover:bg-secondary',
+            dropTarget === folder.id && 'bg-[#007AFF]/12 ring-2 ring-[#007AFF]'
+          )}
+          onDragOver={(e) => handleDragOver(e, folder.id)}
+          onDragLeave={() => handleDragLeave(folder.id)}
+          onDrop={(e) => handleDrop(e, folder.id)}
+          onClick={selectFolder}
+        >
+          {children.length > 0 ? (
             <button
               type="button"
-              onClick={() => toggleFolder(folder.id)}
-              className={cn(
-                'size-4 shrink-0 flex items-center justify-center rounded text-muted-foreground',
-                children.length === 0 && 'invisible'
-              )}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleFolder(folder.id);
+              }}
+              aria-label={expanded ? `收起 ${folder.name}` : `展开 ${folder.name}`}
+              className="inline-flex size-[18px] shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground"
             >
-              <ChevronRight
-                className={cn('size-3 transition-transform', expanded && 'rotate-90')}
-              />
+              {expanded ? (
+                <ChevronDown className="size-3" />
+              ) : (
+                <ChevronRight className="size-3" />
+              )}
             </button>
-            <ContextMenu>
-              <ContextMenuTrigger className="block flex-1 min-w-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    activeFolderRef.current = folder;
-                    if (children.length > 0) {
-                      setExpandedFolders((prev) => new Set(prev).add(folder.id));
-                    }
-                    fm.navigateTo({ parentId: folder.id });
-                  }}
-                  onFocus={() => {
-                    activeFolderRef.current = folder;
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'F2') {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      fm.setDialogs((d) => ({ ...d, renameNode: folder }));
-                    }
-                  }}
-                  onDragOver={(e) => handleDragOver(e, folder.id)}
-                  onDragLeave={() => handleDragLeave(folder.id)}
-                  onDrop={(e) => handleDrop(e, folder.id)}
-                  className={cn(
-                    'w-full flex items-center gap-2 px-2 py-1 rounded-lg text-[13px] transition-colors',
-                    active
-                      ? 'bg-sidebar-accent text-foreground font-medium'
-                      : 'text-sidebar-foreground/85 hover:bg-sidebar-accent/70',
-                    dropTarget === folder.id && 'ring-2 ring-[#007AFF] bg-[#007AFF]/12'
-                  )}
-                >
-                  <span className="shrink-0">
-                    {FOLDER_ICON_MAP[folder.id] || <Folder className="size-4 text-[#007AFF]" />}
-                  </span>
-                  <span className="truncate">{folder.name}</span>
-                </button>
-              </ContextMenuTrigger>
-              <ContextMenuContent className="w-48 rounded-xl">
-                <ContextMenuItem onClick={() => fm.navigateTo({ parentId: folder.id })}>
-                  <FolderOpen className="size-4" />
-                  打开目录
-                </ContextMenuItem>
-                <ContextMenuItem
-                  onClick={() =>
-                    fm.setDialogs((d) => ({
-                      ...d,
-                      newFolderOpen: true,
-                      newFolderParentId: folder.id,
-                    }))
+          ) : (
+            <span className="inline-block size-[18px] shrink-0" aria-hidden />
+          )}
+          <ContextMenu>
+            <ContextMenuTrigger className="block min-w-0 flex-1">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  selectFolder();
+                }}
+                onFocus={() => {
+                  activeFolderRef.current = folder;
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'F2') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    fm.setDialogs((d) => ({ ...d, renameNode: folder }));
                   }
-                >
-                  <FolderPlus className="size-4" />
-                  新建子文件夹
-                </ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem
-                  onClick={() => fm.setDialogs((d) => ({ ...d, renameNode: folder }))}
-                >
-                  重命名
-                </ContextMenuItem>
-                <ContextMenuItem
-                  onClick={() => fm.setDialogs((d) => ({ ...d, infoNode: folder }))}
-                >
-                  显示简介
-                </ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem
-                  variant="destructive"
-                  onClick={() => {
-                    if (
-                      !fm.currentLocation.special &&
-                      fm.currentLocation.parentId === folder.id
-                    ) {
-                      fm.navigateTo({ parentId: folder.parentId });
-                    }
-                    fm.moveToTrash([folder]);
-                  }}
-                >
-                  <Trash2 className="size-4" />
-                  删除
-                </ContextMenuItem>
-              </ContextMenuContent>
-            </ContextMenu>
-          </div>
+                }}
+                className="flex w-full min-w-0 items-center gap-[7px] text-left"
+              >
+                <span className="shrink-0">
+                  {FOLDER_ICON_MAP[folder.id] || <Folder className="size-3.5 text-[#007AFF]" />}
+                </span>
+                <span className="truncate">{folder.name}</span>
+              </button>
+            </ContextMenuTrigger>
+            <ContextMenuContent className="w-48 rounded-xl">
+              <ContextMenuItem onClick={() => fm.navigateTo({ parentId: folder.id })}>
+                <FolderOpen className="size-4" />
+                打开目录
+              </ContextMenuItem>
+              <ContextMenuItem
+                onClick={() =>
+                  fm.setDialogs((d) => ({
+                    ...d,
+                    newFolderOpen: true,
+                    newFolderParentId: folder.id,
+                  }))
+                }
+              >
+                <FolderPlus className="size-4" />
+                新建子文件夹
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem
+                onClick={() => fm.setDialogs((d) => ({ ...d, renameNode: folder }))}
+              >
+                重命名
+              </ContextMenuItem>
+              <ContextMenuItem
+                onClick={() => fm.setDialogs((d) => ({ ...d, infoNode: folder }))}
+              >
+                显示简介
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem
+                variant="destructive"
+                onClick={() => {
+                  if (
+                    !fm.currentLocation.special &&
+                    fm.currentLocation.parentId === folder.id
+                  ) {
+                    fm.navigateTo({ parentId: folder.parentId });
+                  }
+                  fm.moveToTrash([folder]);
+                }}
+              >
+                <Trash2 className="size-4" />
+                删除
+              </ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
         </div>
       );
     });
@@ -375,26 +369,35 @@ export const FinderSidebar: React.FC<FinderSidebarProps> = ({
           <div className="px-2.5 mb-1.5 text-[11px] font-semibold text-muted-foreground">
             我的文件
           </div>
-          <nav className="space-y-0.5">
+          <nav className="overflow-hidden rounded-lg border border-border/10 bg-background/30">
             <ContextMenu>
               <ContextMenuTrigger className="block w-full">
-                <button
-                  type="button"
-                  onClick={() => fm.navigateTo({ parentId: null })}
+                <div
                   onDragOver={(e) => handleDragOver(e, null)}
                   onDragLeave={() => handleDragLeave(null)}
                   onDrop={(e) => handleDrop(e, null)}
+                  onClick={() => fm.navigateTo({ parentId: null })}
                   className={cn(
-                    'w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] transition-colors',
+                    'flex w-full items-center gap-1.5 border-b border-border/10 py-[7px] pl-2 pr-3 text-xs transition-colors',
                     isNavActive({ parentId: null })
-                      ? 'bg-sidebar-accent text-foreground font-medium'
-                      : 'text-sidebar-foreground/85 hover:bg-sidebar-accent/70',
-                    dropTarget === '__root__' && 'ring-2 ring-[#007AFF] bg-[#007AFF]/12'
+                      ? 'bg-[#007AFF]/10 font-medium text-[#007AFF]'
+                      : 'text-foreground hover:bg-secondary',
+                    dropTarget === '__root__' && 'bg-[#007AFF]/12 ring-2 ring-[#007AFF]'
                   )}
                 >
-                  <HardDrive className="size-4 text-[#007AFF] shrink-0" />
-                  <span className="truncate">全部文件</span>
-                </button>
+                  <span className="inline-block size-[18px] shrink-0" aria-hidden />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      fm.navigateTo({ parentId: null });
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-[7px] text-left"
+                  >
+                    <HardDrive className="size-3.5 shrink-0 text-[#007AFF]" />
+                    <span className="truncate">全部文件</span>
+                  </button>
+                </div>
               </ContextMenuTrigger>
               <ContextMenuContent className="w-48 rounded-xl">
                 <ContextMenuItem

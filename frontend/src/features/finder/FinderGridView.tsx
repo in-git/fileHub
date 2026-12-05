@@ -7,6 +7,7 @@ import type { FileManagerController } from '@/src/hooks/useFileManager';
 import type { FileNode } from '@/src/types/fileSystem';
 import { formatBytes } from '@/src/utils/formatters';
 import { canDragFilesToOs, startFileDragToOs } from '@/src/utils/nativeDrag';
+import { readDropEntries } from '@/src/utils/dropEntries';
 
 interface FinderGridViewProps {
   fm: FileManagerController;
@@ -45,8 +46,9 @@ export const FinderGridView: React.FC<FinderGridViewProps> = ({ fm }) => {
       return;
     }
 
-    if (e.dataTransfer.files?.length) {
-      await fm.uploadLocalFiles(e.dataTransfer.files, folder.id);
+    const dropped = await readDropEntries(e.dataTransfer);
+    if (dropped.length > 0) {
+      await fm.uploadDroppedFiles(dropped, folder.id);
     }
   };
 

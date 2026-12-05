@@ -8,6 +8,8 @@ import { serviceRegistry } from '@/src/services/serviceRegistry';
 import type { FileManagerController } from '@/src/hooks/useFileManager';
 import type { FileNode } from '@/src/types/fileSystem';
 import { formatBytes, getPreviewCapability } from '@/src/utils/formatters';
+import { canDragFilesToOs, startFileDragToOs } from '@/src/utils/nativeDrag';
+import { readDropEntries } from '@/src/utils/dropEntries';
 
 interface FinderMediaViewProps {
   fm: FileManagerController;
@@ -181,6 +183,11 @@ const MediaTile: React.FC<MediaTileProps> = ({ node, fm, selected, isCut }) => {
 
   const handleDragStart = (e: React.DragEvent) => {
     const ids = fm.selectedIds.includes(node.id) ? fm.selectedIds : [node.id];
+    if (canDragFilesToOs() && node.kind === 'file' && !node.isTrashed) {
+      e.preventDefault();
+      startFileDragToOs(fm.items.filter((item) => ids.includes(item.id)));
+      return;
+    }
     e.dataTransfer.setData('application/x-finder-nodes', JSON.stringify(ids));
     e.dataTransfer.effectAllowed = 'move';
   };
@@ -203,8 +210,9 @@ const MediaTile: React.FC<MediaTileProps> = ({ node, fm, selected, isCut }) => {
       return;
     }
 
-    if (e.dataTransfer.files?.length) {
-      await fm.uploadLocalFiles(e.dataTransfer.files, node.id);
+    const dropped = await readDropEntries(e.dataTransfer);
+    if (dropped.length > 0) {
+      await fm.uploadDroppedFiles(dropped, node.id);
     }
   };
 
