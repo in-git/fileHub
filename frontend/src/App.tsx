@@ -5,7 +5,7 @@
 
 import * as React from 'react';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { Toaster } from '@/components/ui/sonner';
+import { GlobalToaster } from '@/components/ui/sonner';
 import { useTheme } from '@/src/hooks/useTheme';
 import { useAuthSession } from '@/src/hooks/useAuthSession';
 import { authService } from '@/src/services/authService';
@@ -38,7 +38,7 @@ export default function App() {
       ) : (
         <AuthScreen theme={theme} onToggleTheme={toggleTheme} />
       )}
-      <Toaster theme={theme} position="bottom-right" />
+      <GlobalToaster theme={theme} />
     </TooltipProvider>
   );
 }

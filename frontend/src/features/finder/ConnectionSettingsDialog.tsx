@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Power, Monitor, Moon, RotateCcw, Sun, Trash2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/src/utils/toast';
 import { invoke } from '@tauri-apps/api/core';
 import {
   Dialog,

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/src/utils/toast';
 import { serviceRegistry } from '@/src/services/serviceRegistry';
 import type { DroppedFile } from '@/src/utils/dropEntries';
 import { isTauriDesktop } from '@/src/utils/tauriWindow';

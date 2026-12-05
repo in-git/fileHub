@@ -10,11 +10,12 @@ name = "filehub_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "=2.6.3", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
-tauri-plugin-dialog = "2"
+tauri = { version = "=2.11.6", features = ["protocol-asset", "tray-icon"] }
+tauri-plugin-dialog = "=2.7.3"
+tauri-plugin-drag = "=2.1.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
@@ -22,10 +23,6 @@ uuid = { version = "1", features = ["v4"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 chrono = "0.4"
 base64 = "0.22"
-ureq = { version = "3", default-features = false, features = ["native-tls", "json"] }
-
-[target.'cfg(windows)'.dependencies]
-virtual-file-transfer = "0.1"
 
 [profile.release]
 codegen-units = 1

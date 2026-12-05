@@ -3,7 +3,7 @@ mod http_server;
 mod store;
 
 use commands::AppState;
-use serde::Deserialize;
+use serde::Serialize;
 use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -161,31 +161,13 @@ fn backend_port_open() -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
 }
 
-#[derive(Deserialize)]
-struct DragFile {
-    url: String,
-    name: String,
-    size: Option<u64>,
+#[derive(Serialize)]
+struct PreparedDragFiles {
+    token: String,
+    paths: Vec<String>,
 }
 
-#[cfg(windows)]
-struct RemoteFileSource {
-    url: String,
-}
-
-#[cfg(windows)]
-impl virtual_file_transfer::FileSource for RemoteFileSource {
-    fn open(&self) -> std::io::Result<virtual_file_transfer::SourceReader> {
-        let response = ureq::get(&self.url)
-            .call()
-            .map_err(|error| std::io::Error::other(error.to_string()))?;
-        let reader = response.into_body().into_reader();
-        Ok(virtual_file_transfer::SourceReader::streaming(reader))
-    }
-}
-
-#[cfg(windows)]
-fn sanitize_file_name(name: &str) -> String {
+fn sanitize_drag_name(name: &str) -> String {
     let mut cleaned: String = name
         .chars()
         .map(|ch| {
@@ -207,61 +189,83 @@ fn sanitize_file_name(name: &str) -> String {
     cleaned
 }
 
-#[cfg(windows)]
-fn start_drag(files: Vec<DragFile>) -> Result<(), String> {
-    use std::collections::HashSet;
-    let mut used_names: HashSet<String> = HashSet::new();
-    let mut virtual_files = Vec::with_capacity(files.len());
+/// 在用户按下鼠标时预先准备拖拽文件：用原始文件名创建硬链接或副本。
+/// dragstart 时不能再 await，所以路径必须先准备好。
+#[tauri::command]
+fn prepare_file_drag(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> Result<PreparedDragFiles, String> {
+    let files: Vec<(std::path::PathBuf, String)> = {
+        let store = state.store.lock().map_err(|error| error.to_string())?;
+        ids.iter()
+            .filter_map(|id| {
+                let node = store.get_node(id)?;
+                if node.get("kind")?.as_str()? != "file" {
+                    return None;
+                }
+                let name = node.get("name")?.as_str()?.to_string();
+                let source = store.storage_path_for_node(id)?;
+                if !source.is_file() {
+                    return None;
+                }
+                Some((source, name))
+            })
+            .collect()
+    };
 
-    for file in files {
-        let base_name = sanitize_file_name(&file.name);
-        let mut name = base_name.clone();
+    if files.is_empty() {
+        return Ok(PreparedDragFiles {
+            token: String::new(),
+            paths: Vec::new(),
+        });
+    }
+
+    let token = format!(
+        "{}-{}",
+        std::process::id(),
+        chrono::Utc::now().timestamp_millis()
+    );
+    let temp_dir = std::env::temp_dir().join(format!("filehub-drag-{token}"));
+    std::fs::create_dir_all(&temp_dir).map_err(|error| error.to_string())?;
+
+    let mut paths = Vec::with_capacity(files.len());
+    let mut used_names = std::collections::HashSet::new();
+    for (source, name) in files {
+        let base_name = sanitize_drag_name(&name);
+        let mut target_name = base_name.clone();
         let mut index = 2;
-        while !used_names.insert(name.clone()) {
+        while !used_names.insert(target_name.clone()) {
             let (stem, extension) = match base_name.rsplit_once('.') {
                 Some((stem, extension)) if !stem.is_empty() => {
                     (stem, format!(".{extension}"))
                 }
                 _ => (base_name.as_str(), String::new()),
             };
-            name = format!("{stem} ({index}){extension}");
+            target_name = format!("{stem} ({index}){extension}");
             index += 1;
         }
 
-        let source = RemoteFileSource { url: file.url };
-        let mut virtual_file = virtual_file_transfer::VirtualFile::new(&name, Box::new(source))
-            .map_err(|error| error.to_string())?;
-        if let Some(size) = file.size {
-            virtual_file = virtual_file.with_size(size);
+        let target = temp_dir.join(&target_name);
+        if std::fs::hard_link(&source, &target).is_err() {
+            std::fs::copy(&source, &target).map_err(|error| error.to_string())?;
         }
-        virtual_files.push(virtual_file);
+        paths.push(target.to_string_lossy().to_string());
     }
 
-    let handle = virtual_file_transfer::begin_drag(virtual_files).map_err(|error| error.to_string())?;
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(30 * 60));
-        drop(handle);
-    });
-    Ok(())
+    Ok(PreparedDragFiles { token, paths })
 }
 
 #[tauri::command]
-fn start_file_drag(files: Vec<DragFile>) -> Result<(), String> {
-    if files.is_empty() {
+fn cleanup_file_drag(token: String) -> Result<(), String> {
+    if token.is_empty() || token.contains('/') || token.contains('\\') || token.contains("..") {
         return Ok(());
     }
-    #[cfg(windows)]
-    {
-        if let Err(error) = start_drag(files) {
-            eprintln!("[drag-out] {error}");
-        }
-        Ok(())
+    let temp_dir = std::env::temp_dir().join(format!("filehub-drag-{token}"));
+    if temp_dir.exists() {
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
-    #[cfg(not(windows))]
-    {
-        let _ = files;
-        Err("当前平台暂不支持拖出到系统文件管理器".into())
-    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -294,6 +298,7 @@ fn open_storage_folder(app: tauri::AppHandle) -> Result<(), String> {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_drag::init())
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -336,7 +341,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            start_file_drag,
+            prepare_file_drag,
+            cleanup_file_drag,
             open_storage_folder,
             get_autostart,
             set_autostart,

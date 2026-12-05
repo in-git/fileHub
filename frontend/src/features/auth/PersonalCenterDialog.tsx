@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { KeyRound, Loader2, UserRound } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/src/utils/toast';
 import {
   Dialog,
   DialogContent,

@@ -5,7 +5,7 @@ import {
   HardDrive,
   Trash2,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/src/utils/toast';
 import {
   Dialog,
   DialogContent,

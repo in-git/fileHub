@@ -8,7 +8,7 @@ import {
   Settings2,
   UserRound,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/src/utils/toast';
 import { cn } from 'cn';
 import wallpaper from '@/src/assets/images/macos_sequoia_abstract_1795939804035.jpg';
 import { Button } from '@/components/ui/button';

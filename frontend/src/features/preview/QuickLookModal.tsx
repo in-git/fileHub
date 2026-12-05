@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Download, Info, Save } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/src/utils/toast';
 import { cn } from 'cn';
 import {
   Dialog,

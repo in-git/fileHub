@@ -6,7 +6,11 @@ import { NodeContextMenu } from '@/src/features/finder/FinderContextMenus';
 import type { FileManagerController } from '@/src/hooks/useFileManager';
 import type { FileNode } from '@/src/types/fileSystem';
 import { formatBytes } from '@/src/utils/formatters';
-import { canDragFilesToOs, startFileDragToOs } from '@/src/utils/nativeDrag';
+import {
+  canDragFilesToOs,
+  prepareFileDragToOs,
+  startFileDragToOs,
+} from '@/src/utils/nativeDrag';
 import { readDropEntries } from '@/src/utils/dropEntries';
 
 interface FinderGridViewProps {
@@ -78,6 +82,11 @@ export const FinderGridView: React.FC<FinderGridViewProps> = ({ fm }) => {
               tabIndex={0}
               data-node-id={node.id}
               draggable={!node.isTrashed}
+              onPointerDown={(e) => {
+                if (e.button !== 0 || !canDragFilesToOs()) return;
+                const ids = fm.selectedIds.includes(node.id) ? fm.selectedIds : [node.id];
+                prepareFileDragToOs(fm.items.filter((item) => ids.includes(item.id)));
+              }}
               onDragStart={(e) => handleDragStart(e, node)}
               onDragOver={(e) => {
                 if (node.kind === 'folder' && !node.isTrashed) {

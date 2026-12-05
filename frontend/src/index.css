@@ -129,3 +129,9 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(128, 128, 134, 0.45);
 }
+
+/* Global toast: bottom-center with top-most stacking */
+[data-sonner-toaster],
+[data-sonner-toast] {
+  z-index: 2147483647 !important;
+}

@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Copy, Loader2, QrCode } from 'lucide-react';
 import QRCode from 'qrcode';
-import { toast } from 'sonner';
+import { toast } from '@/src/utils/toast';
 import {
   Dialog,
   DialogContent,

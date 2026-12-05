@@ -7,8 +7,17 @@ import {
   OctagonXIcon,
   Loader2Icon,
 } from "lucide-react"
+import {
+  GLOBAL_TOAST_POSITION,
+  GLOBAL_TOAST_Z_INDEX,
+} from "@/src/utils/toast"
 
-const Toaster = ({ theme = "light", ...props }: ToasterProps) => {
+const Toaster = ({
+  theme = "light",
+  style,
+  toastOptions,
+  ...props
+}: ToasterProps) => {
   return (
     <Sonner
       theme={theme}
@@ -26,16 +35,27 @@ const Toaster = ({ theme = "light", ...props }: ToasterProps) => {
           "--normal-text": "var(--popover-foreground)",
           "--normal-border": "var(--border)",
           "--border-radius": "0.75rem",
+          ...style,
+          zIndex: GLOBAL_TOAST_Z_INDEX,
         } as React.CSSProperties
       }
       toastOptions={{
+        ...toastOptions,
         classNames: {
-          toast: "cn-toast backdrop-blur-xl shadow-lg border border-border",
+          ...toastOptions?.classNames,
+          toast: [
+            toastOptions?.classNames?.toast,
+            "cn-toast backdrop-blur-xl shadow-lg border border-border",
+            "z-[2147483647]",
+          ]
+            .filter(Boolean)
+            .join(" "),
         },
       }}
       {...props}
+      position={GLOBAL_TOAST_POSITION}
     />
   )
 }
 
-export { Toaster }
+export { Toaster, Toaster as GlobalToaster }
